@@ -125,6 +125,13 @@ class Settings(BaseSettings):
     offer_fetch_delay: float = Field(default=2.0, ge=0)
     offer_cache_days: int = Field(default=14, ge=0)
     offer_fetch_timeout: float = Field(default=20.0, ge=1)
+    # Twardy limit na całe pobranie jednej strony (HTTP + ewentualnie przeglądarka);
+    # strona, która nie odpowie w tym czasie, jest pomijana (oferta „niepełna”).
+    offer_fetch_deadline: float = Field(default=60.0, ge=5)
+    # Odczyt strony przez AI, gdy w HTML nie ma sekcji wymagań: włączony/wyłączony
+    # i limit czasu jednego wywołania (bez ponowień) przy pobieraniu ofert.
+    offer_ai_extraction: bool = True
+    offer_ai_timeout: int = Field(default=90, ge=10)
 
     # Gmail OAuth: pliki trzymane poza repozytorium.
     gmail_credentials_path: Path = Field(
