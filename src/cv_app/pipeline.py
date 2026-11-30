@@ -115,16 +115,17 @@ def fetch_offers(
         for offer in result.rejected:
             log(f"  odrzucona: {offer.title} ({offer.filter_reason})")
 
-        pages = OfferPageService(settings)
+        pages = OfferPageService(settings, log=lambda msg: log(f"    {msg}"))
         total = len(result.added)
         if total:
             log(f"Pobieram strony {total} ofert (1 strona / {settings.offer_fetch_delay:g} s)...")
         for i, offer in enumerate(result.added, start=1):
+            log(f"  {i}/{total} #{offer.id} {offer.title} | {offer.company or '?'}")
             error = enrich_offer(session, pages, offer)
-            flag = " [niepełna]" if offer.incomplete else ""
-            log(f"  {i}/{total} #{offer.id} {offer.title} | {offer.company or '?'}{flag}")
             if error:
-                log(f"    błąd: {error}")
+                log(f"    błąd: {error} (zostają dane z maila)")
+            elif offer.incomplete:
+                log("    niepełna: strona bez wymagań i obowiązków")
     return result
 
 
