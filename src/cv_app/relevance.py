@@ -7,6 +7,9 @@ Filtr jest deterministyczny (bez AI) i patrzy na tytuł oferty z maila:
   z wyszukiwań, które Dominik ustawił w portalach, więc są już przefiltrowane),
 - słowa wykluczające poziom (np. „senior”, „lead”) z ustawień
   ``CV_APP_RELEVANCE_EXCLUDE_KEYWORDS``,
+- wymagany język inny niż polski i angielski („Service Desk with German”,
+  „z językiem niemieckim”) z ustawień ``CV_APP_RELEVANCE_EXCLUDE_LANGUAGES``.
+
 Technologie zakazane w CV (np. „Azure: brak doświadczenia” w ``O mnie.md``) nie
 odrzucają oferty: bywają tylko „mile widziane”. Pilnuje ich generator i walidator CV.
 
@@ -158,6 +161,16 @@ def _contains(text: str, keyword: str) -> bool:
     )
 
 
+def _contains_language(text: str, word: str) -> bool:
+    """Słowo językowe z ustawień: „german” jako całe słowo, „niemieck*” jako początek."""
+    prefix = word.endswith("*")
+    kw = normalize(word.rstrip("*"))
+    if not kw:
+        return False
+    end = "" if prefix else r"(?![\w])"
+    return re.search(rf"(?<![\w]){re.escape(kw)}{end}", text) is not None
+
+
 @dataclass
 class Verdict:
     accepted: bool
@@ -171,6 +184,9 @@ def classify_title(title: str, settings: Settings, profile: Profile | None = Non
     for word in settings.relevance_exclude_keywords:
         if _contains(text, word):
             return Verdict(False, None, f"poziom stanowiska: „{word}”")
+    for word in settings.relevance_exclude_languages:
+        if _contains_language(text, word):
+            return Verdict(False, None, f"wymagany język obcy: „{word.rstrip('*')}”")
     for category, keywords in CATEGORIES.items():
         hit = next((k for k in keywords if _contains(text, k)), None)
         if hit:

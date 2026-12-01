@@ -106,6 +106,51 @@ def test_azure_does_not_reject_offer(settings, profile):
     assert classify_title("Junior Cloud Engineer (Azure)", settings, profile).accepted
 
 
+@pytest.mark.parametrize(
+    ("title", "reason_part"),
+    [
+        ("Service Desk Analyst with German", "german"),
+        ("IT Support Specialist with fluent German", "german"),
+        ("Helpdesk Agent – Deutsch", "deutsch"),
+        ("Deutschsprachiger IT-Support", "deutsch"),
+        ("Specjalista IT z językiem niemieckim", "niemieck"),
+        ("Service Desk Analyst with French", "french"),
+        ("IT Support (Français)", "francais"),
+        ("Helpdesk z j. francuskim", "francusk"),
+        ("Technical Support with Italian", "italian"),
+        ("Service Desk – Spanish speaker", "spanish"),
+        ("IT Support Engineer with Dutch", "dutch"),
+        ("Help Desk Specialist (Portuguese)", "portuguese"),
+        ("Junior Service Desk with Swedish", "swedish"),
+        ("Wsparcie IT z językiem czeskim", "czesk"),
+    ],
+)
+def test_classify_rejects_foreign_language(settings, title, reason_part):
+    verdict = classify_title(title, settings)
+    assert not verdict.accepted, verdict
+    assert "język obcy" in verdict.reason and reason_part in verdict.reason
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Service Desk Analyst with English",
+        "Specjalista IT z językiem angielskim",
+        "IT Support (Polish speaker)",
+        "Junior DevOps Engineer – Germany office",
+        "Administrator Linux",
+    ],
+)
+def test_english_and_polish_are_not_foreign_languages(settings, title):
+    assert classify_title(title, settings).accepted
+
+
+def test_exclude_languages_from_settings(settings):
+    custom = settings.model_copy(update={"relevance_exclude_languages": ["english"]})
+    assert not classify_title("Helpdesk with English", custom).accepted
+    assert classify_title("Helpdesk with German", custom).accepted
+
+
 def test_exclude_keywords_from_settings(settings):
     custom = settings.model_copy(update={"relevance_exclude_keywords": ["junior"]})
     assert not classify_title("Junior DevOps", custom).accepted
@@ -118,10 +163,11 @@ def test_ingest_dedup_and_filter(session, settings, profile):
         mail_offer("1", "Administrator Linux"),  # ten sam numer w tym samym pobraniu
         mail_offer("2", "Senior DevOps Engineer"),
         mail_offer("3", "Python Developer", company="Inna"),
+        mail_offer("6", "Service Desk Analyst with German"),
     ]
     result = ingest_mail_offers(session, offers, settings, profile)
     assert [o.external_id for o in result.added] == ["1", "3"]
-    assert [o.external_id for o in result.rejected] == ["2"]
+    assert [o.external_id for o in result.rejected] == ["2", "6"]
     assert result.duplicates == 1
     assert "Nowe oferty: 2" in result.summary
 
@@ -143,7 +189,7 @@ def test_ingest_dedup_and_filter(session, settings, profile):
     )
     assert again.duplicates == 2
     assert [o.external_id for o in again.added] == ["4"]
-    assert len(session.exec(select(Offer)).all()) == 4
+    assert len(session.exec(select(Offer)).all()) == 5
 
 
 def test_restore_rejected(session, settings):
