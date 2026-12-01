@@ -297,6 +297,14 @@ def clear_match_report(settings: Settings, offer_id: int) -> None:
     _match_path(settings, offer_id).unlink(missing_ok=True)
 
 
+def delete_offer_files(settings: Settings, offer_id: int) -> None:
+    """Usuwa podgląd CV oferty i pliki obok niego (raport, bloki, wynik doboru)."""
+    pdf = preview_path(settings, offer_id)
+    for path in (pdf, _report_path(settings, offer_id), blocks_path(settings, offer_id)):
+        path.unlink(missing_ok=True)
+    _match_path(settings, offer_id).unlink(missing_ok=True)
+
+
 def read_match_report(settings: Settings, offer_id: int) -> MatchReport | None:
     try:
         return MatchReport.model_validate_json(

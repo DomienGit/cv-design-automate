@@ -201,3 +201,47 @@ def test_panel_shows_validator_warnings(panel, settings):
 
     write_preview_report(settings, offer_id, PreviewReport(ok=True))
     assert "CV zgodne z regułami" in panel.get("/").text
+
+
+def test_delete_offer_hides_it_and_removes_preview(panel, settings):
+    from cv_app.pipeline import PreviewReport, blocks_path, preview_path, write_preview_report
+
+    offer_id = _add_offer(panel)
+    pdf = preview_path(settings, offer_id)
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    pdf.write_bytes(b"%PDF")
+    write_preview_report(settings, offer_id, PreviewReport(ok=True))
+    blocks_path(settings, offer_id).write_text("{}", encoding="utf-8")
+    assert 'data-action="delete"' in panel.get("/").text
+
+    r = panel.post(f"/api/offers/{offer_id}/delete")
+    assert r.status_code == 200 and r.json() == {"deleted": offer_id}
+    assert panel.get("/api/offers").json() == {"offers": [], "rejected": []}
+    assert not list(pdf.parent.iterdir())
+    with Session(panel.app.state.engine) as session:
+        assert session.get(Offer, offer_id).status == OfferStatus.HIDDEN  # dedup pamięta
+
+
+def test_deleted_offer_does_not_come_back_on_fetch(panel):
+    panel.post("/api/offers/fetch")
+    data = panel.get("/api/offers").json()
+    ids = [o["id"] for o in data["offers"] + data["rejected"]]
+    for offer_id in ids:
+        assert panel.post(f"/api/offers/{offer_id}/delete").status_code == 200
+
+    again = panel.post("/api/offers/fetch").json()
+    assert again["result"] == {"added": 0, "rejected": 0}
+    assert panel.get("/api/offers").json() == {"offers": [], "rejected": []}
+
+
+def test_delete_rejected_offer_and_errors(panel):
+    offer_id = _add_offer(panel, status=OfferStatus.REJECTED)
+    assert panel.post("/api/offers/999/delete").status_code == 404
+
+    runner: JobRunner = panel.app.state.jobs
+    runner.current = Job(id=99, kind="fetch", label="Pobieranie ofert z Gmaila")
+    assert panel.post(f"/api/offers/{offer_id}/delete").status_code == 409
+    runner.current = None
+
+    assert panel.post(f"/api/offers/{offer_id}/delete").status_code == 200
+    assert panel.get("/api/offers").json()["rejected"] == []
