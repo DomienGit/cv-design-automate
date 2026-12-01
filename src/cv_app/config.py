@@ -121,6 +121,94 @@ class Settings(BaseSettings):
         ]
     )
 
+    # Filtr trafności: oferty wymagające języka innego niż polski i angielski
+    # („with German”, „Deutsch”, „z językiem niemieckim”) są odrzucane od razu.
+    # Słowa porównujemy bez wielkości liter i polskich znaków; „*” na końcu oznacza
+    # początek słowa („niemieck*” → „niemieckim”), bez „*” całe słowo
+    # („german” nie łapie „Germany”).
+    relevance_exclude_languages: list[str] = Field(
+        default_factory=lambda: [
+            # niemiecki
+            "german",
+            "deutsch*",
+            "niemieck*",
+            # francuski
+            "french",
+            "francais*",
+            "francusk*",
+            # włoski
+            "italian",
+            "italiano",
+            "wlosk*",
+            # hiszpański
+            "spanish",
+            "espanol",
+            "hiszpansk*",
+            # niderlandzki
+            "dutch",
+            "nederlands*",
+            "niderlandzk*",
+            "holendersk*",
+            "flemish",
+            # portugalski
+            "portuguese",
+            "portugues",
+            "portugalsk*",
+            # nordyckie
+            "swedish",
+            "szwedzk*",
+            "norwegian",
+            "norwesk*",
+            "danish",
+            "dunsk*",
+            "finnish",
+            "finsk*",
+            # Europa Środkowa i Wschodnia
+            "czech",
+            "czesk*",
+            "slovak",
+            "slowack*",
+            "hungarian",
+            "wegiersk*",
+            "romanian",
+            "rumunsk*",
+            "bulgarian",
+            "bulgarsk*",
+            "croatian",
+            "chorwack*",
+            "serbian",
+            "serbsk*",
+            "slovenian",
+            "slowensk*",
+            "lithuanian",
+            "litewsk*",
+            "latvian",
+            "lotewsk*",
+            "estonian",
+            "estonsk*",
+            "russian",
+            "rosyjsk*",
+            "ukrainian",
+            "ukrainsk*",
+            # pozostałe
+            "greek",
+            "greck*",
+            "turkish",
+            "tureck*",
+            "hebrew",
+            "hebrajsk*",
+            "arabic",
+            "arabsk*",
+            "chinese",
+            "mandarin",
+            "chinsk*",
+            "japanese",
+            "japonsk*",
+            "korean",
+            "koreansk*",
+        ]
+    )
+
     # Strony ofert: odstęp między pobraniami (s), ważność cache (dni), limit czasu (s).
     offer_fetch_delay: float = Field(default=2.0, ge=0)
     offer_cache_days: int = Field(default=14, ge=0)
