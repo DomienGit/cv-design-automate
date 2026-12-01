@@ -57,6 +57,8 @@
               <button type="button" class="secondary" data-action="cv-preview" data-offer-id="{{ o.id }}"
                       title="Nowe CV z profilu, bez biblioteki gotowych CV">
                 {% if o.has_preview %}Nowe CV z profilu{% else %}Podgląd CV{% endif %}</button>
+              <button type="button" class="secondary danger" data-action="delete" data-offer-id="{{ o.id }}"
+                      data-title="{{ o.title }}" title="Usuwa ofertę z listy (nie wróci przy kolejnym pobraniu)">Usuń</button>
             </div>
           </div>
           <p class="tags">
@@ -120,7 +122,11 @@
             <span>{{ o.title }}{% if o.company %} · {{ o.company }}{% endif %}
               <span class="muted">· {{ o.source_label }}</span>
               <span class="muted">({{ o.filter_reason }})</span></span>
-            <button type="button" class="secondary small" data-action="restore" data-offer-id="{{ o.id }}">Przywróć</button>
+            <span class="row-actions">
+              <button type="button" class="secondary small" data-action="restore" data-offer-id="{{ o.id }}">Przywróć</button>
+              <button type="button" class="secondary small danger" data-action="delete" data-offer-id="{{ o.id }}"
+                      data-title="{{ o.title }}">Usuń</button>
+            </span>
           </li>
           {% endfor %}
         </ul>
@@ -243,6 +249,21 @@
       if (data.status === "running") poll(data.id); else finishJob(data);
     }
 
+    async function deleteOffer(btn) {
+      const title = btn.dataset.title || "#" + btn.dataset.offerId;
+      if (!confirm(`Usunąć ofertę „${title}”?\n\nZniknie z listy razem z podglądem CV i nie wróci przy kolejnym pobraniu.`)) return;
+      btn.disabled = true;
+      const r = await fetch(`/api/offers/${btn.dataset.offerId}/delete`, { method: "POST" });
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        btn.disabled = false;
+        jobBox.hidden = false;
+        jobStatus.textContent = data.detail || "Nie udało się usunąć oferty.";
+        return;
+      }
+      location.reload();
+    }
+
     document.getElementById("fetch-offers").addEventListener("click", () =>
       startJob("/api/offers/fetch"));
     document.querySelectorAll("[data-action]").forEach((btn) => {
@@ -251,6 +272,7 @@
         if (btn.dataset.action === "cv-preview") startJob(`/api/offers/${id}/cv-preview`);
         if (btn.dataset.action === "cv-match") startJob(`/api/offers/${id}/cv-match`);
         if (btn.dataset.action === "restore") startJob(`/api/offers/${id}/restore`);
+        if (btn.dataset.action === "delete") deleteOffer(btn);
       });
     });
 

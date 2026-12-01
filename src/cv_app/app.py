@@ -19,6 +19,7 @@ from cv_app.models import CV, Offer, OfferStatus
 from cv_app.pipeline import (
     Log,
     clear_match_report,
+    delete_offer_files,
     fetch_offers,
     match_cv,
     preview_cv,
@@ -124,6 +125,23 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
             f"Przywracanie: {offer.title}",
             lambda log: restore_offer(settings, engine, offer_id, log),
         )
+
+    @app.post("/api/offers/{offer_id}/delete")
+    def api_delete(
+        offer_id: int, session: Annotated[Session, Depends(get_session)]
+    ) -> dict[str, object]:
+        # Oferta zostaje w bazie jako ukryta: przy kolejnym pobraniu z Gmaila deduplikacja
+        # ją rozpozna i nie wróci na listę. Podgląd CV i raporty są kasowane z dysku.
+        offer = get_offer(session, offer_id)
+        if jobs.current is not None and jobs.current.status == "running":
+            raise HTTPException(
+                status_code=409, detail=f"Trwa już: {jobs.current.label}. Usuń ofertę po nim."
+            )
+        offer.status = OfferStatus.HIDDEN
+        session.add(offer)
+        session.commit()
+        delete_offer_files(settings, offer_id)
+        return {"deleted": offer_id}
 
     @app.post("/api/offers/{offer_id}/cv-preview")
     def api_cv_preview(
