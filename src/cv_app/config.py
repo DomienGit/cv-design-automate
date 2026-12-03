@@ -69,6 +69,20 @@ class Settings(BaseSettings):
     claude_timeout: int = Field(default=300, ge=10)  # sekundy na jedno wywołanie
     claude_retries: int = Field(default=2, ge=0, le=5)  # ponowienia po błędzie
 
+    # Walidator CV: ile razy AI poprawia CV, które łamie reguły albo nie mieści się na stronie.
+    cv_fix_attempts: int = Field(default=3, ge=0, le=5)
+
+    # Biblioteka gotowych CV: podfoldery per stanowisko (np. cv/DevOps/, cv/Helpdesk/)
+    # z plikami PDF, a najlepiej obok źródłem .json (bloki CV) albo .md. Przed
+    # generowaniem skrypt szuka tu pasującego CV.
+    cv_library_dir: Path = Path("cv")
+    # Progi pokrycia technologii z oferty (w %): od ``use`` CV bez zmian, od ``edit``
+    # edycja istniejącego, poniżej nowe CV. AI dostaje ``candidates`` najlepszych CV
+    # i może zmienić tę decyzję.
+    cv_match_use_threshold: int = Field(default=80, ge=0, le=100)
+    cv_match_edit_threshold: int = Field(default=50, ge=0, le=100)
+    cv_match_candidates: int = Field(default=3, ge=1, le=10)
+
     # Folder, do którego zapisujemy gotowe CV, i wzór nazwy pliku.
     cv_output_dir: Path = Field(default_factory=lambda: Path.home() / "CV")
     cv_filename_pattern: str = "CV_Dominik_{company}_{position}_{date}.pdf"
@@ -107,10 +121,105 @@ class Settings(BaseSettings):
         ]
     )
 
+    # Filtr trafności: oferty wymagające języka innego niż polski i angielski
+    # („with German”, „Deutsch”, „z językiem niemieckim”) są odrzucane od razu.
+    # Słowa porównujemy bez wielkości liter i polskich znaków; „*” na końcu oznacza
+    # początek słowa („niemieck*” → „niemieckim”), bez „*” całe słowo
+    # („german” nie łapie „Germany”).
+    relevance_exclude_languages: list[str] = Field(
+        default_factory=lambda: [
+            # niemiecki
+            "german",
+            "deutsch*",
+            "niemieck*",
+            # francuski
+            "french",
+            "francais*",
+            "francusk*",
+            # włoski
+            "italian",
+            "italiano",
+            "wlosk*",
+            # hiszpański
+            "spanish",
+            "espanol",
+            "hiszpansk*",
+            # niderlandzki
+            "dutch",
+            "nederlands*",
+            "niderlandzk*",
+            "holendersk*",
+            "flemish",
+            # portugalski
+            "portuguese",
+            "portugues",
+            "portugalsk*",
+            # nordyckie
+            "swedish",
+            "szwedzk*",
+            "norwegian",
+            "norwesk*",
+            "danish",
+            "dunsk*",
+            "finnish",
+            "finsk*",
+            # Europa Środkowa i Wschodnia
+            "czech",
+            "czesk*",
+            "slovak",
+            "slowack*",
+            "hungarian",
+            "wegiersk*",
+            "romanian",
+            "rumunsk*",
+            "bulgarian",
+            "bulgarsk*",
+            "croatian",
+            "chorwack*",
+            "serbian",
+            "serbsk*",
+            "slovenian",
+            "slowensk*",
+            "lithuanian",
+            "litewsk*",
+            "latvian",
+            "lotewsk*",
+            "estonian",
+            "estonsk*",
+            "russian",
+            "rosyjsk*",
+            "ukrainian",
+            "ukrainsk*",
+            # pozostałe
+            "greek",
+            "greck*",
+            "turkish",
+            "tureck*",
+            "hebrew",
+            "hebrajsk*",
+            "arabic",
+            "arabsk*",
+            "chinese",
+            "mandarin",
+            "chinsk*",
+            "japanese",
+            "japonsk*",
+            "korean",
+            "koreansk*",
+        ]
+    )
+
     # Strony ofert: odstęp między pobraniami (s), ważność cache (dni), limit czasu (s).
     offer_fetch_delay: float = Field(default=2.0, ge=0)
     offer_cache_days: int = Field(default=14, ge=0)
     offer_fetch_timeout: float = Field(default=20.0, ge=1)
+    # Twardy limit na całe pobranie jednej strony (HTTP + ewentualnie przeglądarka);
+    # strona, która nie odpowie w tym czasie, jest pomijana (oferta „niepełna”).
+    offer_fetch_deadline: float = Field(default=60.0, ge=5)
+    # Odczyt strony przez AI, gdy w HTML nie ma sekcji wymagań: włączony/wyłączony
+    # i limit czasu jednego wywołania (bez ponowień) przy pobieraniu ofert.
+    offer_ai_extraction: bool = True
+    offer_ai_timeout: int = Field(default=90, ge=10)
 
     # Gmail OAuth: pliki trzymane poza repozytorium.
     gmail_credentials_path: Path = Field(
@@ -141,6 +250,7 @@ class Settings(BaseSettings):
     @field_validator(
         "data_dir",
         "notes_dir",
+        "cv_library_dir",
         "cv_output_dir",
         "gmail_credentials_path",
         "gmail_token_path",
@@ -180,6 +290,8 @@ class Settings(BaseSettings):
                 (self.notes_dir / name).is_file()
                 for name in (self.profile_about_file, self.profile_projects_file)
             ),
+            "cv_library_dir": str(self.cv_library_dir),
+            "cv_library_present": self.cv_library_dir.is_dir(),
             "cv_output_dir": str(self.cv_output_dir),
             "senders": list(self.senders),
             "fetch_days_back": self.fetch_days_back,

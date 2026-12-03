@@ -111,6 +111,33 @@ def _looks_blocked(status: int, html: str) -> bool:
     return status in (403, 429, 503) or "cf-challenge" in html or "Just a moment..." in html
 
 
+def call_with_deadline(fn: Callable[[], str], seconds: float, what: str) -> str:
+    """Wywołuje ``fn`` w osobnym wątku i przerywa czekanie po ``seconds``.
+
+    Limity httpx i Playwrighta dotyczą pojedynczych operacji, więc strona, która
+    wysyła dane bardzo powoli albo zawiesza przeglądarkę, mogłaby blokować całe
+    pobieranie ofert. Wątek, który nie skończył w czasie, zostaje porzucony (daemon).
+    """
+    import threading
+
+    box: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # przekazujemy dalej w wątku głównym
+            box["error"] = exc
+
+    thread = threading.Thread(target=run, name="offer-fetch", daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        raise FetchError(f"{what}: brak odpowiedzi w {seconds:.0f} s, pomijam.")
+    if "error" in box:
+        raise box["error"]  # type: ignore[misc]
+    return box["value"]  # type: ignore[return-value]
+
+
 def http_fetch(url: str, settings: Settings) -> str:
     """Pobiera stronę zwykłym zapytaniem HTTP; przy blokadzie próbuje przeglądarką."""
     import httpx
@@ -417,13 +444,15 @@ class OfferPageService:
         *,
         fetcher: Fetcher | None = None,
         limiter: RateLimiter | None = None,
-        use_ai: bool = True,
+        use_ai: bool | None = None,
+        log: Callable[[str], None] | None = None,
     ) -> None:
         self.settings = settings
         self.fetcher = fetcher or http_fetch
         self.limiter = limiter or RateLimiter(settings.offer_fetch_delay)
         self.cache = PageCache(settings)
-        self.use_ai = use_ai
+        self.use_ai = settings.offer_ai_extraction if use_ai is None else use_ai
+        self.log = log or (lambda _msg: None)
         self.fetched = 0
 
     def get_html(self, offer: Offer) -> str:
@@ -433,7 +462,12 @@ class OfferPageService:
         if not offer.url:
             raise FetchError("Oferta nie ma adresu strony.")
         self.limiter.wait()
-        html = self.fetcher(offer.url, self.settings)
+        url = offer.url
+        html = call_with_deadline(
+            lambda: self.fetcher(url, self.settings),
+            self.settings.offer_fetch_deadline,
+            f"Strona oferty {url}",
+        )
         self.fetched += 1
         self.cache.put(offer.source, offer.external_id, html)
         return html
@@ -442,7 +476,14 @@ class OfferPageService:
         html = self.get_html(offer)
         details = extract_from_html(html)
         if not details.has_content and self.use_ai:
-            ai = extract_with_ai(html, self.settings)
+            timeout = self.settings.offer_ai_timeout
+            self.log(f"strona bez sekcji wymagań, odczyt przez AI (do {timeout} s)...")
+            # Przy pobieraniu wielu ofert jedno wywołanie, bez ponowień: oferta bez
+            # odczytu zostaje „niepełna”, a pobieranie idzie dalej.
+            ai_settings = self.settings.model_copy(
+                update={"claude_timeout": timeout, "claude_retries": 0}
+            )
+            ai = extract_with_ai(html, ai_settings)
             details = ai.model_copy(
                 update={
                     "company": ai.company or details.company,

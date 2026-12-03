@@ -247,3 +247,50 @@ def test_extracts_sections_from_json_ld_description():
     details = extract_from_html(html)
     assert details.requirements == ["Linux", "Docker"]
     assert details.responsibilities == ["Utrzymanie CI/CD"]
+
+
+def test_hanging_page_is_skipped_after_deadline(session, settings):
+    import threading
+
+    settings = settings.model_copy(update={"offer_fetch_deadline": 0.2})
+    hang, ok = make_offer(session, "7"), make_offer(session, "8")
+    release = threading.Event()
+
+    def fetcher(url, s):
+        if url == hang.url:
+            release.wait(5)  # strona, która nie odpowiada
+        return page("pracuj_offer.html")
+
+    svc = OfferPageService(settings, fetcher=fetcher, limiter=RateLimiter(0))
+    started = time.monotonic()
+    result = svc.enrich_all(session, [hang, ok])
+    release.set()
+    assert time.monotonic() - started < 3
+    assert "brak odpowiedzi w 0 s" in result.errors[hang.id] and hang.incomplete
+    assert ok in result.complete  # kolejne oferty idą dalej
+
+
+def test_ai_extraction_single_short_call_and_logged(session, settings):
+    offer = make_offer(session, "9")
+    log: list[str] = []
+    seen: list[tuple[int, int]] = []
+
+    def runner(prompt, schema, s):
+        seen.append((s.claude_timeout, s.claude_retries))
+        raise ClaudeError("Claude nie odpowiedział")
+
+    settings = settings.model_copy(update={"offer_ai_timeout": 30, "claude_retries": 2})
+    svc, _, _ = service(settings, {offer.url: "<html><body>pusto</body></html>"}, log=log.append)
+    with use_runner(runner):
+        result = svc.enrich_all(session, [offer])
+    assert seen == [(30, 0)]  # jedno wywołanie, bez ponowień
+    assert result.incomplete == [offer]
+    assert any("odczyt przez AI (do 30 s)" in line for line in log)
+
+
+def test_ai_extraction_can_be_disabled(session, settings):
+    offer = make_offer(session, "10")
+    settings = settings.model_copy(update={"offer_ai_extraction": False})
+    svc, _, _ = service(settings, {offer.url: "<html><body>pusto</body></html>"})
+    svc.enrich(offer)  # atrapa claude rzuciłaby błąd
+    assert offer.incomplete

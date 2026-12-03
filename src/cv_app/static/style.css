@@ -76,6 +76,8 @@ button.secondary, a.btn {
 }
 button.secondary.small { padding: .2rem .6rem; font-size: .85rem; }
 button.secondary:disabled { opacity: .5; cursor: not-allowed; }
+button.secondary.danger { color: var(--warn); border-color: var(--warn); }
+.row-actions { display: inline-flex; gap: .4rem; flex-shrink: 0; }
 .job {
   border: 1px solid var(--border); border-radius: 8px; padding: .75rem; margin-bottom: 1rem;
 }
@@ -109,3 +111,15 @@ button.secondary:disabled { opacity: .5; cursor: not-allowed; }
   .offer-actions { justify-content: flex-start; }
 }
 .source-tag { color: var(--accent); border-color: var(--accent); }
+.ok-tag { color: var(--ok); border-color: var(--ok); }
+.cv-warnings {
+  margin-top: .5rem; padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 8px;
+  color: var(--warn); font-size: .85rem;
+}
+.cv-warnings ul { margin: .25rem 0 0; padding-left: 1.1rem; }
+.cv-match {
+  margin-top: .5rem; padding: .5rem .75rem; border: 1px solid var(--border);
+  border-radius: 8px; font-size: .85rem;
+}
+.cv-match p { margin: .25rem 0 0; }
+.cv-match ul { margin: .25rem 0 0; padding-left: 1.1rem; }
