@@ -15,7 +15,6 @@ data/
 output/
 
 # Dane osobowe: profil, biblioteka gotowych CV (/cv/) i przykładowe maile
-profil/
 /cv/
 *.eml
 
