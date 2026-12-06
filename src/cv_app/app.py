@@ -1,5 +1,7 @@
 """Aplikacja FastAPI: panel (oferty, podgląd CV) i API zadań."""
 
+import logging
+import threading
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +20,7 @@ from cv_app.jobs import Job, JobBusy, JobFn, JobRunner
 from cv_app.models import CV, Offer, OfferStatus
 from cv_app.pipeline import (
     Log,
+    backfill_work_modes,
     clear_match_report,
     delete_offer_files,
     fetch_offers,
@@ -32,6 +35,7 @@ from cv_app.portals import source_label
 from cv_app.work_mode import WORK_MODE_LABELS, sort_modes
 
 PACKAGE_DIR = Path(__file__).parent
+logger = logging.getLogger("cv_app")
 templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
 
 
@@ -43,8 +47,20 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         init_db(engine)
+        if settings.backfill_on_start:
+            # Tryb pracy starszych ofert z zapisanych stron: w tle, żeby nie opóźniać panelu.
+            threading.Thread(
+                target=backfill_in_background, name="backfill-work-modes", daemon=True
+            ).start()
         yield
         engine.dispose()
+
+    def backfill_in_background() -> None:
+        try:
+            with Session(engine) as session:
+                backfill_work_modes(settings, session, lambda msg: logger.info(msg))
+        except Exception:  # panel działa dalej; tryb uzupełni się przy pobieraniu ofert
+            logger.exception("Nie udało się uzupełnić trybu pracy z zapisanych stron")
 
     app = FastAPI(title="CV app", version=__version__, lifespan=lifespan)
     app.state.settings = settings
