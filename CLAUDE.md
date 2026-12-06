@@ -5,12 +5,18 @@ Pełny plan projektu: dokument „Plan: aplikacja do tworzenia CV pod oferty z m
 
 ## Czym jest ta aplikacja
 
-Lokalna aplikacja Dominika: na żądanie pobiera oferty pracy z Gmaila, pozwala wybrać
-te, pod które aplikuje, i dla każdej generuje dopasowane jednostronicowe CV (PDF) w
-stałym szablonie. Nic nie jest hostowane ani nie działa w tle; dane zostają na dysku.
+Lokalna aplikacja Dominika: na żądanie pobiera oferty pracy z Gmaila i do każdej
+przypisuje jedno, najlepiej pasujące CV z biblioteki gotowych CV (robionych ręcznie).
+W panelu Dominik decyduje, które oferty zostawić lub usunąć, na które aplikuje, i może
+zmienić przypisane CV przyciskiem. Nic nie jest hostowane ani nie działa w tle; dane
+zostają na dysku.
 
 Przepływ: mail → adapter portalu → strona oferty → ekstrakcja → filtr trafności →
-generator bloków CV (AI) → walidator reguł → szablon HTML → PDF.
+dobór CV z biblioteki (skrypt, `cv_library.py`) → panel.
+
+**Aplikacja nie tworzy ani nie edytuje CV przez AI** (generator, walidator i pętla
+poprawek zostały usunięte). Nie dodawaj ich z powrotem bez prośby Dominika. Nowe CV
+Dominik robi sam i wrzuca do `CV_APP_CV_LIBRARY_DIR`.
 
 Poza zakresem v1: wysyłanie aplikacji, harmonogram w tle, hosting, wielu użytkowników,
 list motywacyjny.
@@ -23,11 +29,12 @@ list motywacyjny.
 - Panel: szablony Jinja2 w `src/cv_app/templates/`, CSS w `static/`; bez frameworka JS.
 - Baza: SQLite przez SQLModel (`models.py`: `Offer`, `CV`). Klucz deduplikacji oferty
   to para `(source, external_id)`, np. `("pracuj", "1005236889")`.
-- PDF: Jinja2 + Playwright (Chromium), szablon w `templates/cv/` (PL i EN).
+- PDF: Jinja2 + Playwright (Chromium), szablon w `templates/cv/` (PL i EN); używany
+  tylko do zrobienia PDF z CV z biblioteki, które ma samo źródło `.json`.
 - AI: **Claude Code w trybie nieinteraktywnym (`claude -p`)** na koncie claude.ai
-  Dominika, nie API Anthropic (brak klucza). Całe wywołanie schowane za jedną funkcją
-  `run_claude(prompt, schema)`, żeby dało się je później podmienić na API.
-  W testach zawsze atrapa, nigdy prawdziwe wywołanie.
+  Dominika, nie API Anthropic (brak klucza), tylko do odczytu wymagań ze strony oferty
+  (`offer_ai_extraction`). Całe wywołanie schowane za jedną funkcją
+  `run_claude(prompt, schema)`. W testach zawsze atrapa, nigdy prawdziwe wywołanie.
 - Gmail API z zakresem `gmail.readonly` (OAuth „Desktop app”).
 
 ## Komendy
@@ -38,7 +45,7 @@ uv run cv-app                # start panelu (otwiera przeglądarkę)
 uv run cv-app --no-browser   # bez otwierania przeglądarki
 uv run cv-app --gmail-check  # logowanie do Gmaila i podgląd ofert (bez panelu)
 uv run cv-app --offers-check # Gmail → filtr i deduplikacja → strony ofert → baza
-uv run cv-app --cv-preview 5 # CV przez Claude dla oferty #5: pomiar strony i podgląd PDF
+uv run cv-app --cv-match     # dobór CV z biblioteki od nowa dla wszystkich ofert
 uv run playwright install chromium   # raz: przeglądarka do PDF
 uv run pytest                # testy
 uv run ruff check . && uv run ruff format .
@@ -78,35 +85,34 @@ Każda zmiana kończy się zielonymi testami i czystym `ruff check` / `ruff form
 
 ## Twarde reguły treści CV
 
-AI tylko **wybiera i przeformułowuje** to, co jest w profilu; nigdy nie dopisuje faktów.
-Reguły z calloutów `[!important]` sprawdza walidator w każdym CV:
+CV robi Dominik ręcznie, więc za treść odpowiada on; aplikacja jej nie sprawdza ani nie
+zmienia. Reguły z calloutów `[!important]` (Azure nigdy w CV, angielski B1 bez
+„płynny”, dopiski „podstawy”/„teoria”, AI-asysta przy Omega Faktury, PapuTrain,
+web_page_cv itd.) zostają w profilu jako notatki dla niego. Kod używa z nich tylko:
 
-- Omega Faktury, PapuTrain, web_page_cv: podawać wprost, że powstały z użyciem narzędzi
-  AI; nie pisać, że kod jest pisany ręcznie.
-- terraform-3tier i AWS-project-01 to zawsze jeden projekt (terraform-3tier).
-- Angielski: poziom z profilu (`## Języki` w `O mnie.md`, obecnie B1); nigdy „płynny” /
-  „fluent”, dopóki profil ma dopisek „nie deklarować płynności”.
-- Umiejętności z dopiskiem „podstawy” lub „teoria” zostają z tym dopiskiem
-  (np. Ansible, Kubernetes, ITIL).
-- Azure: brak doświadczenia, nigdy w CV.
-- Pola „DO UZUPEŁNIENIA” i „DO POTWIERDZENIA” są pomijane.
-- Każda technologia w CV musi istnieć w profilu; limity długości bloków z szablonu.
-- Linki przy projektach tylko do repozytoriów (GitHub/GitLab), nigdy adresy działających
-  aplikacji z pola `**Produkcyjnie:**`; linki pod domeną `vh.net.pl` (strona CV) usuwane
-  z całego CV, także z kontaktu (`links.py`, ustawienia `cv_link_*_domains`).
+- technologii z dopiskiem „nigdy nie wpisywać do CV” (np. Azure): nie liczą się do
+  pokrycia oferty przy doborze CV (`forbidden_technologies` w `cv_library.py`),
+- linków: przy renderze PDF z samego `.json` przy projektach zostają tylko repozytoria
+  (GitHub/GitLab), a domena `vh.net.pl` jest usuwana z całego CV, także z kontaktu
+  (`links.py`, ustawienia `cv_link_*_domains`).
 
-Reguły czytaj z plików profilu, gdzie się da, zamiast je duplikować w kodzie.
+## Biblioteka CV i dobór
+
+- `CV_APP_CV_LIBRARY_DIR` (domyślnie `./cv`, w `.gitignore`): podfoldery per stanowisko
+  (`cv/DevOps/`, `cv/Helpdesk/`), pliki PDF, opcjonalnie źródło o tej samej nazwie
+  (`.json` z blokami CV z `cv_blocks.py` albo `.md`/`.txt`).
+- Dobór jest deterministyczny (`cv_library.py`): pokrycie technologii z oferty (tagi
+  z portalu + technologie z profilu, które padają w ofercie) + premia za podfolder
+  pasujący do kategorii oferty. Skrypt zapisuje w `Offer.cv_key` / `cv_score` jedno
+  najlepsze CV; wybór ręczny w panelu ustawia `cv_manual` i ponowny dobór go nie zmienia.
+- Panel przy ofercie: „Otwórz CV”, „Zmień CV” (lista z biblioteki od najlepszego),
+  „Aplikuję” (status `applied`), „Usuń” (status `hidden`, deduplikacja pamięta).
 
 ## CV: szablon i bloki
 
-- Wygląd jak obecne CV „Administrator systemów Linux”: jedna strona A4, ciemny lewy
-  pasek (zdjęcie, kontakt, umiejętności jako pigułki, języki), jasna prawa kolumna
-  (imię, tytuł, podsumowanie, projekty z tagami, edukacja), klauzula RODO w stopce.
-- Bloki CV to JSON niezależny od wyglądu. Limity startowe: tytuł ~35 znaków,
-  podsumowanie ~650, do 16 pigułek umiejętności, 3 projekty po 3–4 punkty ~90 znaków.
-- Język CV = język oferty (EN oferta → EN CV z angielskimi nagłówkami i klauzulą).
-- Dopasowanie do strony: Playwright mierzy przepełnienie, AI skraca, maks. 3 poprawki,
-  potem ostrzeżenie w panelu.
+- Szablon w `templates/cv/` służy tylko do zrobienia PDF z CV, które w bibliotece ma
+  samo źródło `.json`. Wygląd jak CV „Administrator systemów Linux”: jedna strona A4,
+  ciemny lewy pasek, jasna prawa kolumna, klauzula RODO w stopce (PL i EN).
 
 ## Oferty i portale
 

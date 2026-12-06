@@ -11,7 +11,7 @@ Filtr jest deterministyczny (bez AI) i patrzy na tytuł oferty z maila:
   „z językiem niemieckim”) z ustawień ``CV_APP_RELEVANCE_EXCLUDE_LANGUAGES``.
 
 Technologie zakazane w CV (np. „Azure: brak doświadczenia” w ``O mnie.md``) nie
-odrzucają oferty: bywają tylko „mile widziane”. Pilnuje ich generator i walidator CV.
+odrzucają oferty: bywają tylko „mile widziane”. Nie liczą się też do dopasowania CV.
 
 Odrzucone oferty zapisujemy ze statusem ``rejected`` i powodem, żeby panel mógł je
 pokazać w osobnej sekcji. Duplikaty (ten sam numer oferty, ta sama oferta wystawiona

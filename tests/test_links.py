@@ -6,20 +6,11 @@ import shutil
 from pathlib import Path
 
 import pytest
-from test_validator import blocks
+from test_cv_library import blocks
 
-from cv_app.cv_blocks import ProjectBlock
-from cv_app.links import (
-    forbidden_addresses,
-    host,
-    is_allowed_project_link,
-    is_blocked,
-    links_in_text,
-    strip_links,
-)
+from cv_app.links import host, is_allowed_project_link, is_blocked, strip_links
 from cv_app.profile import load_profile
 from cv_app.render import contact_items
-from cv_app.validator import validate, validate_text
 
 FIXTURES = Path(__file__).parent / "fixtures" / "profile_sample"
 
@@ -55,42 +46,13 @@ def test_contact_drops_blocked_domain(profile, settings):
     assert not any("vh.net.pl" in t for t in texts)
 
 
-def test_forbidden_addresses(profile, settings):
-    found = forbidden_addresses(profile, settings)
-    assert "faktury.example.com" in found  # „Produkcyjnie”
-    assert "example.com/sieciak-api" in found  # link spoza repozytoriów
-    assert "vh00001.vh.net.pl" in found  # strona CV pod zablokowaną domeną
-    assert "github.com/example" not in found
-
-
-def test_links_in_text(profile, settings):
-    text = (
-        "Aplikacja działa na faktury.example.com, CV: www.vh00001.vh.net.pl, mail jan@example.com"
-    )
-    assert links_in_text(text, profile, settings) == ["faktury.example.com", "vh00001.vh.net.pl"]
-    assert links_in_text("Kod: github.com/example/faktury", profile, settings) == []
-
-
-def test_validator_flags_links(profile, settings):
+def test_strip_links_keeps_only_repositories(settings):
     cv = blocks()
-    cv.projects[1] = ProjectBlock(
-        name="Faktury AI",
-        link="faktury.example.com",
-        tags=["Flask"],
-        points=["Zbudowałem z użyciem narzędzi AI system faktur", "Demo: faktury.example.com"],
-    )
-    found = [v for v in validate(cv, profile, settings) if v.rule == "links"]
-    assert len(found) == 2
-    assert "faktury.example.com" in found[0].message
-    ok = strip_links(cv, settings)
-    assert ok.projects[1].link is None
-    ok.projects[1] = ok.projects[1].model_copy(update={"points": ok.projects[1].points[:1] * 2})
-    assert [v for v in validate(ok, profile, settings) if v.rule == "links"] == []
-
-
-def test_validate_text_flags_links(profile, settings):
-    found = validate_text("Strona: vh00001.vh.net.pl", profile, settings)
-    assert [v.rule for v in found] == ["links"]
+    cv.projects[0] = cv.projects[0].model_copy(update={"link": "github.com/example/infra"})
+    cv.projects[1] = cv.projects[1].model_copy(update={"link": "faktury.example.com"})
+    out = strip_links(cv, settings)
+    assert out.projects[0].link == "github.com/example/infra"
+    assert out.projects[1].link is None
 
 
 def test_settings_change_domains(profile, settings):

@@ -1,4 +1,4 @@
-"""Aplikacja FastAPI: panel (oferty, podgląd CV) i API zadań."""
+"""Aplikacja FastAPI: panel (oferty z dobranym CV, biblioteka CV) i API zadań."""
 
 import logging
 import threading
@@ -11,25 +11,24 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
 from cv_app import __version__
 from cv_app.config import Settings, get_settings
+from cv_app.cv_library import Matcher
 from cv_app.db import init_db, make_engine
 from cv_app.jobs import Job, JobBusy, JobFn, JobRunner
 from cv_app.models import CV, Offer, OfferStatus
 from cv_app.pipeline import (
     Log,
+    PipelineError,
+    assign_cvs,
     backfill_work_modes,
-    clear_match_report,
-    delete_offer_files,
+    cv_pdf,
     fetch_offers,
-    match_cv,
-    preview_cv,
-    preview_path,
-    read_match_report,
-    read_preview_report,
     restore_offer,
+    set_offer_cv,
 )
 from cv_app.portals import source_label
 from cv_app.work_mode import WORK_MODE_LABELS, sort_modes
@@ -37,6 +36,14 @@ from cv_app.work_mode import WORK_MODE_LABELS, sort_modes
 PACKAGE_DIR = Path(__file__).parent
 logger = logging.getLogger("cv_app")
 templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
+
+
+class CVChoice(BaseModel):
+    key: str | None = None  # klucz CV z biblioteki; None = oferta bez CV
+
+
+class AppliedChoice(BaseModel):
+    applied: bool
 
 
 def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = None) -> FastAPI:
@@ -74,12 +81,11 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
 
     def offer_view(offer: Offer) -> dict[str, object]:
         data = offer.model_dump(mode="json")
-        data["has_preview"] = preview_path(settings, offer.id or 0).is_file()
-        report = read_preview_report(settings, offer.id or 0) if data["has_preview"] else None
-        data["preview_problems"] = report.problems if report else []
-        data["preview_source"] = report.source if report else None
-        match = read_match_report(settings, offer.id or 0) if data["has_preview"] else None
-        data["match"] = match.model_dump() if match else None
+        data["applied"] = offer.status == OfferStatus.APPLIED
+        data["cv_found"] = bool(offer.cv_key) and any(
+            (settings.cv_library_dir / f"{offer.cv_key}{ext}").is_file()
+            for ext in (".pdf", ".json", ".md", ".txt")
+        )
         data["source_label"] = source_label(offer.source)
         data["work_modes"] = sort_modes(offer.work_modes)
         data["work_mode_labels"] = [WORK_MODE_LABELS[m] for m in data["work_modes"]]
@@ -94,6 +100,28 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
             elif offer.status != OfferStatus.HIDDEN:
                 groups["offers"].append(offer_view(offer))
         return groups
+
+    def library_view(session: Session) -> dict[str, object]:
+        """Biblioteka CV do zakładki „Gotowe CV”: pliki i liczba ofert z tym CV."""
+        matcher = Matcher.load(settings)
+        used: dict[str, int] = {}
+        for key in session.exec(select(Offer.cv_key).where(Offer.status != OfferStatus.HIDDEN)):
+            if key:
+                used[key] = used.get(key, 0) + 1
+        return {
+            "cvs": [
+                {
+                    "key": cv.key,
+                    "folder": cv.folder,
+                    "language": cv.language,
+                    "files": cv.files,
+                    "has_pdf": cv.pdf is not None or cv.blocks is not None,
+                    "offers": used.get(cv.key, 0),
+                }
+                for cv in sorted(matcher.cvs, key=lambda c: c.key)
+            ],
+            "warnings": matcher.warnings,
+        }
 
     def start_job(kind: str, label: str, fn: JobFn) -> dict[str, object]:
         try:
@@ -128,6 +156,8 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
                 "version": __version__,
                 "job": current.view() if current else None,
                 "work_modes": work_modes,
+                "library": library_view(session),
+                "applied_count": sum(bool(o["applied"]) for o in groups["offers"]),
                 **groups,
             },
         )
@@ -169,52 +199,76 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
         offer.status = OfferStatus.HIDDEN
         session.add(offer)
         session.commit()
-        delete_offer_files(settings, offer_id)
         return {"deleted": offer_id}
 
-    @app.post("/api/offers/{offer_id}/cv-preview")
-    def api_cv_preview(
-        offer_id: int, session: Annotated[Session, Depends(get_session)]
+    @app.post("/api/offers/{offer_id}/applied")
+    def api_applied(
+        offer_id: int, choice: AppliedChoice, session: Annotated[Session, Depends(get_session)]
     ) -> dict[str, object]:
         offer = get_offer(session, offer_id)
+        if offer.status not in (OfferStatus.NEW, OfferStatus.SELECTED, OfferStatus.APPLIED):
+            raise HTTPException(status_code=409, detail="Ta oferta nie jest na liście ofert.")
+        offer.status = OfferStatus.APPLIED if choice.applied else OfferStatus.NEW
+        session.add(offer)
+        session.commit()
+        return {"id": offer_id, "applied": choice.applied}
 
+    @app.post("/api/cv-match")
+    def api_cv_match() -> dict[str, object]:
         def run(log: Log) -> dict[str, object]:
-            clear_match_report(settings, offer_id)
-            preview_cv(settings, engine, offer_id, log)
-            report = read_preview_report(settings, offer_id)
-            return {
-                "offer_id": offer_id,
-                "pdf_url": f"/offers/{offer_id}/cv-preview.pdf",
-                "problems": report.problems if report else [],
-            }
+            return {"changed": assign_cvs(settings, engine, log, rematch=True)}
 
-        return start_job("cv-preview", f"Podgląd CV: {offer.title}", run)
+        return start_job("cv-match", "Dobór CV z biblioteki", run)
 
-    @app.post("/api/offers/{offer_id}/cv-match")
-    def api_cv_match(
+    @app.get("/api/offers/{offer_id}/cv-options")
+    def api_cv_options(
         offer_id: int, session: Annotated[Session, Depends(get_session)]
     ) -> dict[str, object]:
+        """CV z biblioteki od najlepiej pasującego do oferty (do wyboru w panelu)."""
         offer = get_offer(session, offer_id)
+        ranked = Matcher.load(settings).rank(offer)
+        return {"current": offer.cv_key, "options": [c.summary() for c in ranked]}
 
-        def run(log: Log) -> dict[str, object]:
-            match = match_cv(settings, engine, offer_id, log)
-            report = read_preview_report(settings, offer_id)
-            return {
-                "offer_id": offer_id,
-                "pdf_url": f"/offers/{offer_id}/cv-preview.pdf",
-                "action": match.action,
-                "cv": match.cv,
-                "problems": report.problems if report else [],
-            }
+    @app.post("/api/offers/{offer_id}/cv")
+    def api_set_cv(
+        offer_id: int, choice: CVChoice, session: Annotated[Session, Depends(get_session)]
+    ) -> dict[str, object]:
+        offer = get_offer(session, offer_id)
+        try:
+            set_offer_cv(settings, session, offer, choice.key or None)
+        except PipelineError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"id": offer_id, "cv_key": offer.cv_key, "cv_score": offer.cv_score}
 
-        return start_job("cv-match", f"Dobór CV: {offer.title}", run)
+    def pdf_response(key: str) -> FileResponse:
+        cv = Matcher.load(settings).get(key)
+        if cv is None:
+            raise HTTPException(status_code=404, detail=f"Nie ma CV „{key}” w bibliotece.")
+        try:
+            path = cv_pdf(settings, cv)
+        except PipelineError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if path is None:
+            raise HTTPException(status_code=404, detail=f"CV „{key}” nie ma pliku PDF.")
+        return FileResponse(
+            path,
+            media_type="application/pdf",
+            filename=f"{Path(key).name}.pdf",
+            content_disposition_type="inline",
+        )
 
-    @app.get("/offers/{offer_id}/cv-preview.pdf")
-    def cv_preview_pdf(offer_id: int) -> FileResponse:
-        path = preview_path(settings, offer_id)
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail="Brak podglądu CV dla tej oferty.")
-        return FileResponse(path, media_type="application/pdf", content_disposition_type="inline")
+    @app.get("/offers/{offer_id}/cv.pdf")
+    def offer_cv_pdf(
+        offer_id: int, session: Annotated[Session, Depends(get_session)]
+    ) -> FileResponse:
+        offer = get_offer(session, offer_id)
+        if not offer.cv_key:
+            raise HTTPException(status_code=404, detail="Ta oferta nie ma przypisanego CV.")
+        return pdf_response(offer.cv_key)
+
+    @app.get("/library/{key:path}.pdf")
+    def library_cv_pdf(key: str) -> FileResponse:
+        return pdf_response(key)
 
     @app.get("/api/jobs/current")
     def api_current_job() -> dict[str, object] | None:

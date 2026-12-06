@@ -65,25 +65,17 @@ class Settings(BaseSettings):
     # Chromium dla Playwrighta; domyślnie przeglądarka z `playwright install chromium`.
     chromium_executable: Path | None = None
 
-    # Claude Code w trybie nieinteraktywnym (`claude -p`) na koncie claude.ai.
+    # Claude Code w trybie nieinteraktywnym (`claude -p`) na koncie claude.ai; używany
+    # tylko do odczytu wymagań ze strony oferty (``offer_ai_extraction``).
     claude_command: str = "claude"
     claude_model: str | None = None  # np. "sonnet"; domyślnie model z konta
     claude_timeout: int = Field(default=300, ge=10)  # sekundy na jedno wywołanie
     claude_retries: int = Field(default=2, ge=0, le=5)  # ponowienia po błędzie
 
-    # Walidator CV: ile razy AI poprawia CV, które łamie reguły albo nie mieści się na stronie.
-    cv_fix_attempts: int = Field(default=3, ge=0, le=5)
-
-    # Biblioteka gotowych CV: podfoldery per stanowisko (np. cv/DevOps/, cv/Helpdesk/)
-    # z plikami PDF, a najlepiej obok źródłem .json (bloki CV) albo .md. Przed
-    # generowaniem skrypt szuka tu pasującego CV.
+    # Biblioteka gotowych CV (robionych ręcznie): podfoldery per stanowisko (np.
+    # cv/DevOps/, cv/Helpdesk/) z plikami PDF, opcjonalnie ze źródłem .json (bloki CV)
+    # albo .md obok. Skrypt przypisuje każdej ofercie najlepiej pasujące CV stąd.
     cv_library_dir: Path = Path("cv")
-    # Progi pokrycia technologii z oferty (w %): od ``use`` CV bez zmian, od ``edit``
-    # edycja istniejącego, poniżej nowe CV. AI dostaje ``candidates`` najlepszych CV
-    # i może zmienić tę decyzję.
-    cv_match_use_threshold: int = Field(default=80, ge=0, le=100)
-    cv_match_edit_threshold: int = Field(default=50, ge=0, le=100)
-    cv_match_candidates: int = Field(default=3, ge=1, le=10)
 
     # Folder, do którego zapisujemy gotowe CV, i wzór nazwy pliku.
     cv_output_dir: Path = Field(default_factory=lambda: Path.home() / "CV")

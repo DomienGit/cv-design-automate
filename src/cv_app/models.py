@@ -15,9 +15,9 @@ def _now() -> datetime:
 class OfferStatus(StrEnum):
     NEW = "new"  # nowa, czeka na decyzję
     REJECTED = "rejected"  # odrzucona przez filtr trafności
-    SELECTED = "selected"  # zaznaczona do generatora CV
+    SELECTED = "selected"  # zaznaczona (nieużywane)
     HIDDEN = "hidden"  # ukryta przez użytkownika
-    APPLIED = "applied"  # już aplikowałem
+    APPLIED = "applied"  # aplikuję / aplikowałem (przycisk w panelu)
 
 
 class CVStatus(StrEnum):
@@ -66,6 +66,13 @@ class Offer(SQLModel, table=True):
     filter_reason: str | None = None  # dlaczego filtr przyjął albo odrzucił ofertę
     status: OfferStatus = Field(default=OfferStatus.NEW, index=True)
     created_at: datetime = Field(default_factory=_now)
+
+    # CV z biblioteki przypisane do oferty: klucz (np. "DevOps/cv-aws") i wynik
+    # dopasowania. Skrypt wybiera najlepsze; ``cv_manual`` = Dominik zmienił je sam
+    # w panelu i ponowny dobór już go nie nadpisuje.
+    cv_key: str | None = None
+    cv_score: int | None = None
+    cv_manual: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
 
     cvs: list["CV"] = Relationship(back_populates="offer")
 
