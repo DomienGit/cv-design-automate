@@ -91,6 +91,9 @@ Reguły z calloutów `[!important]` sprawdza walidator w każdym CV:
 - Azure: brak doświadczenia, nigdy w CV.
 - Pola „DO UZUPEŁNIENIA” i „DO POTWIERDZENIA” są pomijane.
 - Każda technologia w CV musi istnieć w profilu; limity długości bloków z szablonu.
+- Linki przy projektach tylko do repozytoriów (GitHub/GitLab), nigdy adresy działających
+  aplikacji z pola `**Produkcyjnie:**`; linki pod domeną `vh.net.pl` (strona CV) usuwane
+  z całego CV, także z kontaktu (`links.py`, ustawienia `cv_link_*_domains`).
 
 Reguły czytaj z plików profilu, gdzie się da, zamiast je duplikować w kodzie.
 

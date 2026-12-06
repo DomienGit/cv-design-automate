@@ -99,7 +99,7 @@ def test_render_html_pl(profile_settings):
     assert "Jan Testowy" in html
     assert "Podsumowanie" in html and "RODO" in html
     assert "&lt;testowy&gt; &amp; administrator" in html  # autoescape
-    assert "faktury.example.com ↗" in html
+    assert "faktury.example.com" not in html  # adres aplikacji usunięty przy renderze
     assert "@font-face" in html
 
 
