@@ -43,6 +43,7 @@ list motywacyjny.
 uv sync                      # instalacja zależności
 uv run cv-app                # start panelu (otwiera przeglądarkę)
 uv run cv-app --no-browser   # bez otwierania przeglądarki
+uv run cv-app --reload       # przeładowanie panelu po zmianie kodu/szablonów
 uv run cv-app --gmail-check  # logowanie do Gmaila i podgląd ofert (bez panelu)
 uv run cv-app --offers-check # Gmail → filtr i deduplikacja → strony ofert → baza
 uv run cv-app --cv-match     # dobór CV z biblioteki od nowa dla wszystkich ofert

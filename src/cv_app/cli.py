@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import socket
 import sys
 import threading
 import webbrowser
 
 import uvicorn
 
-from cv_app.app import create_app
+from cv_app.app import EXIT_WATCHDOG_SECONDS, PACKAGE_DIR, create_app
 from cv_app.config import Settings
 
 
@@ -37,6 +38,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--cv-match",
         action="store_true",
         help="dobierz od nowa CV z biblioteki dla wszystkich ofert (bez ręcznie wybranych)",
+    )
+    parser.add_argument(
+        "--reload",
+        action="store_true",
+        help="przeładowuj panel samoczynnie po zmianie kodu lub szablonów (do pracy nad aplikacją)",
     )
     return parser.parse_args(argv)
 
@@ -156,12 +162,31 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(offers_check(settings))
     if args.cv_match:
         raise SystemExit(cv_match(settings))
-    app = create_app(settings)
+    if not port_is_free(settings.host, settings.port):
+        print(
+            f"Port {settings.port} jest zajęty, pewnie działa jeszcze poprzedni panel.\n"
+            f"Zamknij go (np. `fuser -k {settings.port}/tcp`) albo uruchom z --port."
+        )
+        raise SystemExit(1)
 
     if settings.open_browser:
         open_browser_later(settings.panel_url)
 
-    print(f"Panel CV: {settings.panel_url}  (Ctrl+C kończy pracę)")
+    if args.reload:
+        # Proces potomny czyta ustawienia sam; port z --port przekazujemy przez zmienną.
+        os.environ["CV_APP_PORT"] = str(settings.port)
+        app: object = "cv_app.app:create_panel_app"
+        extra: dict[str, object] = {
+            "factory": True,
+            "reload": True,
+            "reload_dirs": [str(PACKAGE_DIR)],
+            "reload_includes": ["*.py", "*.html", "*.css"],
+        }
+        print(f"Panel CV: {settings.panel_url}  (przeładowanie po zmianach, Ctrl+C kończy)")
+    else:
+        app = create_app(settings, exit_after_shutdown=EXIT_WATCHDOG_SECONDS)
+        extra = {}
+        print(f"Panel CV: {settings.panel_url}  (Ctrl+C kończy pracę)")
     try:
         uvicorn.run(
             app,
@@ -170,12 +195,24 @@ def main(argv: list[str] | None = None) -> None:
             log_level="info",
             # Po Ctrl+C nie czekaj w nieskończoność na otwarte połączenia przeglądarki.
             timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
+            **extra,
         )
     except KeyboardInterrupt:
         pass  # uvicorn po zamknięciu ponawia Ctrl+C; to zwykłe zakończenie pracy
     finally:
         exit_if_threads_linger()
     print("Panel zamknięty.")
+
+
+def port_is_free(host: str, port: int) -> bool:
+    """Sprawdza, czy można zająć port (z tą samą opcją co uvicorn)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+        except OSError:
+            return False
+    return True
 
 
 if __name__ == "__main__":

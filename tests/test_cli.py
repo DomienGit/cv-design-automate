@@ -65,3 +65,46 @@ def test_lingering_threads_force_exit(monkeypatch):
         release.set()
         worker.join(5)
     assert exits == [0]
+
+
+def test_reload_runs_factory_with_watch(monkeypatch, tmp_path):
+    monkeypatch.setenv("CV_APP_DATA_DIR", str(tmp_path / "data"))
+    seen = {}
+
+    def fake_run(app, host, port, **kwargs):
+        seen.update(app=app, port=port, **kwargs)
+
+    monkeypatch.setenv("CV_APP_PORT", "8765")  # monkeypatch przywróci zmienną po teście
+    monkeypatch.setattr(cli.uvicorn, "run", fake_run)
+    cli.main(["--no-browser", "--reload", "--port", "8898"])
+    assert seen["app"] == "cv_app.app:create_panel_app"
+    assert seen["factory"] is True and seen["reload"] is True
+    assert seen["port"] == 8898
+    assert cli.os.environ["CV_APP_PORT"] == "8898"  # proces potomny zna port
+
+
+def test_busy_port_gives_clear_message(monkeypatch, tmp_path, capsys):
+    import socket
+
+    import pytest
+
+    monkeypatch.setenv("CV_APP_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(cli.uvicorn, "run", lambda *a, **k: pytest.fail("nie startuj"))
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        assert not cli.port_is_free("127.0.0.1", port)
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["--no-browser", "--port", str(port)])
+    assert exc.value.code == 1
+    assert f"Port {port} jest zajęty" in capsys.readouterr().out
+
+
+def test_exit_watchdog_ends_stuck_process(monkeypatch):
+    from cv_app import app as app_module
+
+    exits = []
+    monkeypatch.setattr(app_module.os, "_exit", exits.append)
+    app_module.exit_watchdog(0).join(5)
+    assert exits == [0]

@@ -1,7 +1,10 @@
 """Aplikacja FastAPI: panel (oferty z dobranym CV, biblioteka CV) i API zadań."""
 
 import logging
+import os
+import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -46,7 +49,38 @@ class AppliedChoice(BaseModel):
     applied: bool
 
 
-def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = None) -> FastAPI:
+EXIT_WATCHDOG_SECONDS = 5.0
+
+
+def exit_watchdog(seconds: float) -> threading.Thread:
+    """Po zamknięciu aplikacji daje procesowi ``seconds`` na wyjście, potem go kończy.
+
+    Python przy wyjściu czeka na zwykłe (nie-demonowe) wątki, np. bibliotek
+    zablokowanych na sieci. Wtedy po Ctrl+C proces wisiałby z zajętym portem.
+    Wątek jest demonem, więc przy normalnym wyjściu po prostu znika.
+    """
+
+    def run() -> None:
+        time.sleep(seconds)
+        print("Proces nie zakończył się sam, zamykam go.", file=sys.stderr, flush=True)
+        os._exit(0)
+
+    thread = threading.Thread(target=run, name="exit-watchdog", daemon=True)
+    thread.start()
+    return thread
+
+
+def create_panel_app() -> FastAPI:
+    """Fabryka dla uvicorna w trybie ``--reload``: ustawienia z env, strażnik wyjścia."""
+    return create_app(exit_after_shutdown=EXIT_WATCHDOG_SECONDS)
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    jobs: JobRunner | None = None,
+    exit_after_shutdown: float | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     jobs = jobs or JobRunner()
     engine = make_engine(settings)
@@ -61,6 +95,8 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
             ).start()
         yield
         engine.dispose()
+        if exit_after_shutdown is not None:
+            exit_watchdog(exit_after_shutdown)
 
     def backfill_in_background() -> None:
         try:
