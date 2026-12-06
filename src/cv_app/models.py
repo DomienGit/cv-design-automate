@@ -48,6 +48,11 @@ class Offer(SQLModel, table=True):
         default_factory=list, sa_column=Column(JSON, nullable=False, server_default="[]")
     )
 
+    # Tryb pracy: kody "office" / "hybrid" / "remote" (cv_app.work_mode), może być kilka.
+    work_modes: list[str] = Field(
+        default_factory=list, sa_column=Column(JSON, nullable=False, server_default="[]")
+    )
+
     # Pola techniczne.
     company: str | None = None
     salary: str | None = None

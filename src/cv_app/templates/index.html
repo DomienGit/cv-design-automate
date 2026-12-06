@@ -38,9 +38,17 @@
       </div>
 
       {% if offers %}
+      <div class="work-mode-filter" role="group" aria-label="Filtr trybu pracy">
+        <span class="muted">Tryb pracy:</span>
+        {% for m in work_modes %}
+        <label class="chip"><input type="checkbox" name="work-mode" value="{{ m.code }}"> {{ m.label }}
+          <span class="muted">({{ m.count }})</span></label>
+        {% endfor %}
+        <span id="work-mode-count" class="muted" hidden></span>
+      </div>
       <ul class="offers">
         {% for o in offers %}
-        <li class="offer" data-offer-id="{{ o.id }}">
+        <li class="offer" data-offer-id="{{ o.id }}" data-work-modes="{{ o.work_modes | join(' ') }}">
           <div class="offer-head">
             <div>
               <h3>{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener">{{ o.title }}</a>{% else %}{{ o.title }}{% endif %}</h3>
@@ -65,6 +73,7 @@
             <span class="tag">#{{ o.id }}</span>
             <span class="tag source-tag" title="Portal, z którego przyszła oferta">{{ o.source_label }}</span>
             {% if o.category %}<span class="tag">{{ o.category }}</span>{% endif %}
+            {% for label in o.work_mode_labels %}<span class="tag mode-tag" title="Tryb pracy">{{ label }}</span>{% endfor %}
             {% if o.language %}<span class="tag">{{ o.language | upper }}</span>{% endif %}
             {% if o.incomplete %}<span class="tag warn-tag" title="Strona oferty się nie pobrała; są tylko dane z maila">niepełna</span>{% endif %}
             {% if o.mail_date %}<span class="tag">mail {{ o.mail_date[:10] }}</span>{% endif %}
@@ -109,6 +118,7 @@
         </li>
         {% endfor %}
       </ul>
+      <p id="work-mode-empty" class="empty" hidden>Żadna oferta nie ma wybranego trybu pracy.</p>
       {% else %}
       <p class="empty">Brak ofert. Kliknij „Pobierz oferty”, żeby sprawdzić Gmaila.</p>
       {% endif %}
@@ -275,6 +285,32 @@
         if (btn.dataset.action === "delete") deleteOffer(btn);
       });
     });
+
+    // Filtr trybu pracy: pokazuje oferty z którymkolwiek z zaznaczonych trybów
+    // (oferta może mieć kilka). Nic nie zaznaczone = wszystkie oferty.
+    const modeBoxes = document.querySelectorAll('input[name="work-mode"]');
+    function applyWorkModeFilter() {
+      const wanted = [...modeBoxes].filter((b) => b.checked).map((b) => b.value);
+      const items = document.querySelectorAll(".offers > .offer");
+      let shown = 0;
+      items.forEach((li) => {
+        const modes = (li.dataset.workModes || "").split(" ").filter(Boolean);
+        const visible = !wanted.length || wanted.some((m) => modes.includes(m));
+        li.hidden = !visible;
+        if (visible) shown += 1;
+      });
+      const count = document.getElementById("work-mode-count");
+      count.hidden = !wanted.length;
+      count.textContent = `pokazane: ${shown} z ${items.length}`;
+      document.getElementById("work-mode-empty").hidden = !wanted.length || shown > 0;
+      localStorage.setItem("workModeFilter", JSON.stringify(wanted));
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem("workModeFilter") || "[]");
+      modeBoxes.forEach((b) => { b.checked = saved.includes(b.value); });
+    } catch (e) { /* zły zapis filtra: zostaje bez filtra */ }
+    modeBoxes.forEach((b) => b.addEventListener("change", applyWorkModeFilter));
+    if (modeBoxes.length) applyWorkModeFilter();
 
     if (jobBox.dataset.jobId) poll(jobBox.dataset.jobId);
   </script>
