@@ -4,7 +4,8 @@ Podział pracy:
 
 - lokalnie (deterministycznie): kategoria oferty → wariant podsumowania i kolejność
   projektów z tabeli „Jak dobierać projekty pod ofertę”, lista dozwolonych projektów,
-  nazwy i linki projektów, języki, tagi tylko ze stacku projektu;
+  nazwy projektów i linki do repozytoriów (bez adresów działających aplikacji),
+  języki, tagi tylko ze stacku projektu;
 - AI (``run_claude``): wybór projektów, punktów i umiejętności z profilu, skrócenie
   i przeformułowanie pod ofertę, tłumaczenie na angielski dla ofert po angielsku.
 
@@ -33,6 +34,7 @@ from cv_app.cv_blocks import (
     SkillGroupBlock,
 )
 from cv_app.cv_blocks import Language as CVLanguage
+from cv_app.links import project_link_for
 from cv_app.models import CV, CVStatus, Offer
 from cv_app.profile import Priority, Profile, Project, SummaryVariant
 from cv_app.relevance import classify_title, normalize
@@ -263,6 +265,8 @@ projekty własne. Obecna praca kandydata (fizyczna, poza IT) nie trafia do CV.
 
 ## Twarde reguły z profilu (obowiązują zawsze)
 {rules}
+- Nie wpisuj nigdzie w CV adresów stron ani linków (np. działających aplikacji
+  i dem); linki do repozytoriów przy projektach wstawia aplikacja.
 
 ## Co zwrócić i limity
 - title: tytuł zawodowy pod ofertę, najwyżej {t_title} znaków, zgodny z profilem
@@ -388,15 +392,13 @@ def response_model(project_keys: list[str]) -> type[_GeneratedBase]:
 # --- składanie bloków ------------------------------------------------------------------
 
 
-def _short_url(url: str) -> str:
-    return re.sub(r"^https?://(www\.)?", "", url).rstrip("/")
+def project_link(project: Project, settings: Settings | None = None) -> str | None:
+    """Adres przy nazwie projektu: tylko repozytorium (GitHub/GitLab).
 
-
-def project_link(project: Project) -> str | None:
-    """Adres przy nazwie projektu: wersja produkcyjna, a gdy jej brak, repozytorium."""
-    if project.production:
-        return _short_url(project.production.split()[0])
-    return _short_url(project.link) if project.link else None
+    Adresów działających aplikacji (pole „Produkcyjnie”) ani linków pod zablokowanymi
+    domenami nie pokazujemy w CV; patrz :mod:`cv_app.links`.
+    """
+    return project_link_for(project.link, settings or get_settings())
 
 
 def _base_tech(name: str) -> str:
@@ -490,7 +492,7 @@ def generate_blocks(
         projects.append(
             ProjectBlock(
                 name=project.display_name[: HARD_MAX.project_name],
-                link=project_link(project),
+                link=project_link(project, settings),
                 tags=filter_tags(item.tags, project),
                 points=item.points,
             )

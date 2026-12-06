@@ -16,8 +16,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from cv_app.config import Settings, get_settings
 from cv_app.cv_blocks import CVBlocks, ProjectBlock
 from cv_app.generator import blocks_text, experience_claims
+from cv_app.links import bad_project_links, links_in_text
 from cv_app.profile import QUALIFIER_WORDS, UNCONFIRMED_MARKERS, Profile, Project
 from cv_app.relevance import normalize
 
@@ -367,6 +369,34 @@ def check_markers(blocks: CVBlocks, profile: Profile) -> list[Violation]:
     ]
 
 
+def _text_link_violations(text: str, profile: Profile, settings: Settings) -> list[Violation]:
+    found = links_in_text(text, profile, settings)
+    if not found:
+        return []
+    return [
+        Violation(
+            "links",
+            "Usuń adresy stron z treści CV ("
+            + ", ".join(f"„{h}”" for h in found)
+            + "): w CV zostają tylko linki do repozytoriów przy projektach.",
+        )
+    ]
+
+
+def check_links(blocks: CVBlocks, profile: Profile, settings: Settings) -> list[Violation]:
+    """Przy projektach tylko repozytoria; żadnych adresów aplikacji ani domen zablokowanych."""
+    out = [
+        Violation(
+            "links",
+            f"Usuń link „{link}” z projektu „{name}”: w CV pokazujemy tylko linki do "
+            "repozytoriów (GitHub/GitLab), bez działających aplikacji.",
+        )
+        for name, link in bad_project_links(blocks, settings)
+    ]
+    text = blocks_text(blocks) + "\n" + _skills_and_tags(blocks)
+    return out + _text_link_violations(text, profile, settings)
+
+
 CHECKS = (
     check_forbidden_tech,
     check_english_level,
@@ -378,13 +408,16 @@ CHECKS = (
 )
 
 
-def validate(blocks: CVBlocks, profile: Profile) -> list[Violation]:
+def validate(
+    blocks: CVBlocks, profile: Profile, settings: Settings | None = None
+) -> list[Violation]:
     """Wszystkie naruszenia reguł w CV (pusta lista = CV zgodne z profilem)."""
     out: list[Violation] = []
-    for check in CHECKS:
-        for violation in check(blocks, profile):
-            if violation not in out:
-                out.append(violation)
+    found = [v for check in CHECKS for v in check(blocks, profile)]
+    found += check_links(blocks, profile, settings or get_settings())
+    for violation in found:
+        if violation not in out:
+            out.append(violation)
     return out
 
 
@@ -396,12 +429,13 @@ def known_technologies(profile: Profile) -> list[str]:
     return list(_profile_skills(profile))
 
 
-def validate_text(text: str, profile: Profile) -> list[Violation]:
+def validate_text(text: str, profile: Profile, settings: Settings | None = None) -> list[Violation]:
     """Reguły, które da się sprawdzić na samym tekście CV (np. z PDF bez źródła JSON).
 
-    Sprawdza zakazane technologie, deklarację płynności angielskiego, pracę zawodową
-    i znaczniki „DO UZUPEŁNIENIA”. Pełne sprawdzenie (umiejętności, projekty) wymaga
-    bloków CV, więc takie CV przy edycji przechodzi jeszcze przez :func:`validate`.
+    Sprawdza zakazane technologie, deklarację płynności angielskiego, pracę zawodową,
+    znaczniki „DO UZUPEŁNIENIA” i adresy działających aplikacji. Pełne sprawdzenie
+    (umiejętności, projekty) wymaga bloków CV, więc takie CV przy edycji przechodzi
+    jeszcze przez :func:`validate`.
     """
     out: list[Violation] = []
     for tech in forbidden_technologies(profile):
@@ -434,4 +468,5 @@ def validate_text(text: str, profile: Profile) -> list[Violation]:
         for marker in UNCONFIRMED_MARKERS
         if marker in upper
     ]
+    out += _text_link_violations(text, profile, settings or get_settings())
     return out

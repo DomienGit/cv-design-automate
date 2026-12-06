@@ -209,6 +209,12 @@ class Settings(BaseSettings):
         ]
     )
 
+    # Linki w CV: przy projektach tylko repozytoria z tych domen (bez działających
+    # aplikacji i dem z pola „Produkcyjnie”); linki pod zablokowanymi domenami
+    # (z subdomenami) nie trafiają nigdzie do CV, także do kontaktu.
+    cv_link_allowed_domains: list[str] = Field(default_factory=lambda: ["github.com", "gitlab.com"])
+    cv_link_blocked_domains: list[str] = Field(default_factory=lambda: ["vh.net.pl"])
+
     # Strony ofert: odstęp między pobraniami (s), ważność cache (dni), limit czasu (s).
     offer_fetch_delay: float = Field(default=2.0, ge=0)
     offer_cache_days: int = Field(default=14, ge=0)
