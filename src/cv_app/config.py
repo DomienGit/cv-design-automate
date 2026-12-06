@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
     open_browser: bool = True
+    # Przy starcie: tryb pracy starszych ofert z zapisanych stron (w tle, bez sieci).
+    backfill_on_start: bool = True
 
     # Ścieżki danych.
     data_dir: Path = Field(default_factory=default_data_dir)
@@ -208,6 +210,12 @@ class Settings(BaseSettings):
             "koreansk*",
         ]
     )
+
+    # Linki w CV: przy projektach tylko repozytoria z tych domen (bez działających
+    # aplikacji i dem z pola „Produkcyjnie”); linki pod zablokowanymi domenami
+    # (z subdomenami) nie trafiają nigdzie do CV, także do kontaktu.
+    cv_link_allowed_domains: list[str] = Field(default_factory=lambda: ["github.com", "gitlab.com"])
+    cv_link_blocked_domains: list[str] = Field(default_factory=lambda: ["vh.net.pl"])
 
     # Strony ofert: odstęp między pobraniami (s), ważność cache (dni), limit czasu (s).
     offer_fetch_delay: float = Field(default=2.0, ge=0)

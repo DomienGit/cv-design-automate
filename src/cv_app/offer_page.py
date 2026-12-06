@@ -31,6 +31,7 @@ from sqlmodel import Session
 from cv_app.claude_client import ClaudeError, run_claude
 from cv_app.config import Settings
 from cv_app.models import Offer
+from cv_app.work_mode import WorkMode, extract_work_modes, sort_modes
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -54,6 +55,7 @@ class OfferDetails(BaseModel):
     requirements: list[str] = Field(default_factory=list, max_length=MAX_ITEMS)
     responsibilities: list[str] = Field(default_factory=list, max_length=MAX_ITEMS)
     technologies: list[str] = Field(default_factory=list, max_length=MAX_ITEMS)
+    work_modes: list[WorkMode] = Field(default_factory=list, max_length=3)
 
     @property
     def has_content(self) -> bool:
@@ -386,7 +388,14 @@ def extract_from_html(html: str) -> OfferDetails:
         requirements=_dedupe(sections.get("requirements", [])),
         responsibilities=_dedupe(sections.get("responsibilities", [])),
         technologies=_dedupe(sections.get("technologies", [])),
+        work_modes=extract_work_modes(soup, html, ld),
     )
+
+
+def work_modes_from_html(html: str) -> list[str]:
+    """Sam tryb pracy ze strony oferty (np. do uzupełnienia starszych ofert z cache)."""
+    soup = BeautifulSoup(html, "html.parser")
+    return extract_work_modes(soup, html, _from_json_ld(soup))
 
 
 EXTRACTION_PROMPT = """\
@@ -398,6 +407,8 @@ Zasady:
   „(mile widziane)”), responsibilities: obowiązki, technologies: nazwy technologii
   i narzędzi wymienione w ofercie.
 - language: „pl”, jeśli oferta jest po polsku, „en”, jeśli po angielsku.
+- work_modes: tryb pracy podany w ofercie: „office” (stacjonarna, biuro, on-site),
+  „hybrid” (hybrydowa), „remote” (zdalna); kilka, jeśli oferta podaje kilka.
 - Pomiń benefity, opis firmy, klauzule RODO i stopkę portalu.
 - Gdy czegoś nie ma, zostaw pustą listę albo null.
 
@@ -424,6 +435,7 @@ def apply_details(offer: Offer, details: OfferDetails) -> Offer:
     offer.responsibilities = details.responsibilities or offer.responsibilities
     offer.technologies = details.technologies or offer.technologies
     offer.language = details.language or offer.language or "pl"
+    offer.work_modes = sort_modes(details.work_modes) or offer.work_modes
     return offer
 
 
@@ -489,6 +501,7 @@ class OfferPageService:
                     "company": ai.company or details.company,
                     "title": ai.title or details.title,
                     "language": ai.language or details.language,
+                    "work_modes": details.work_modes or ai.work_modes,
                 }
             )
         return details

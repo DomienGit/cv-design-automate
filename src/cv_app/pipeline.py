@@ -97,6 +97,9 @@ def fetch_offers(
         log(f"Profil: {exc} (filtr działa bez reguł profilu)")
         profile = None
 
+    with Session(engine) as session:
+        backfill_work_modes(settings, session, log)  # także gdy Gmail zawiedzie
+
     log(f"Łączę z Gmailem, maile z ostatnich {settings.fetch_days_back} dni...")
     try:
         service = gmail.build_service(gmail.load_credentials(settings, interactive=interactive))
@@ -126,7 +129,38 @@ def fetch_offers(
                 log(f"    błąd: {error} (zostają dane z maila)")
             elif offer.incomplete:
                 log("    niepełna: strona bez wymagań i obowiązków")
+        backfill_work_modes(settings, session, log)
     return result
+
+
+def backfill_work_modes(settings: Settings, session: Session, log: Log = print) -> int:
+    """Uzupełnia tryb pracy ofert zapisanych wcześniej, z zapisanych stron (bez sieci).
+
+    Oferty pobrane przed dodaniem trybu pracy mają pustą listę; ich strony zwykle są
+    w cache, więc wystarczy je odczytać ponownie. Zwraca liczbę uzupełnionych ofert.
+    """
+    from sqlmodel import select
+
+    from cv_app.offer_page import PageCache, work_modes_from_html
+
+    cache = PageCache(settings)
+    updated = 0
+    for offer in session.exec(select(Offer)).all():
+        if offer.work_modes:
+            continue
+        path = cache.path(offer.source, offer.external_id)
+        if not path.is_file():
+            continue
+        html = path.read_text(encoding="utf-8", errors="replace")
+        modes = work_modes_from_html(html)
+        if modes:
+            offer.work_modes = modes
+            session.add(offer)
+            updated += 1
+    if updated:
+        session.commit()
+        log(f"Tryb pracy uzupełniony z zapisanych stron: {updated} ofert")
+    return updated
 
 
 def enrich_offer(session: Session, pages: OfferPageService, offer: Offer) -> str | None:
@@ -218,9 +252,11 @@ def preview_cv(
             attempts = attempt
             for warning in result.warnings:
                 log(f"  generator: {warning}")
-            html = render.render_html(result.blocks, ctx)
+            html = render.render_html(result.blocks, ctx, settings)
             report = fit.measure_fit(html, settings)
-            problems = [v.message for v in validate(result.blocks, profile)] + report.problems()
+            problems = [
+                v.message for v in validate(result.blocks, profile, settings)
+            ] + report.problems()
             if best is None or len(problems) <= len(best[3]):
                 best = (result, html, report, problems)
             if not problems:
@@ -336,15 +372,18 @@ def _use_ready_cv(
     cv = candidate.cv
     out = preview_path(settings, offer_id)
     if cv.blocks is not None:
-        html = render.render_html(cv.blocks, render.build_context(profile, settings))
+        from cv_app.links import strip_links
+
+        blocks = strip_links(cv.blocks, settings)  # starsze CV: bez linków do aplikacji
+        html = render.render_html(blocks, render.build_context(profile, settings), settings)
         report = fit.measure_fit(html, settings)
-        problems = [v.message for v in validate(cv.blocks, profile)] + report.problems()
+        problems = [v.message for v in validate(blocks, profile, settings)] + report.problems()
         if problems:
             return problems
         render.render_pdf(html, out, settings)
-        write_blocks(settings, offer_id, cv.blocks)
+        write_blocks(settings, offer_id, blocks)
     else:
-        problems = [v.message for v in validate_text(cv.text, profile)]
+        problems = [v.message for v in validate_text(cv.text, profile, settings)]
         if problems:
             return problems
         if cv.pdf is None:  # sam .md/.txt bez PDF: nie ma czego wysłać bez zmian

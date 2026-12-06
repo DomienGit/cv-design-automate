@@ -295,6 +295,7 @@ def ingest_mail_offers(
             company=item.company,
             locations=list(item.locations),
             salary=item.salary,
+            work_modes=list(item.work_modes),
             mail_message_id=item.mail_message_id,
             mail_date=item.mail_date,
             category=verdict.category,

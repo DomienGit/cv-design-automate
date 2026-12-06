@@ -14,8 +14,9 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from cv_app.config import Settings
+from cv_app.config import Settings, get_settings
 from cv_app.cv_blocks import CVBlocks, Language
+from cv_app.links import is_blocked, strip_links
 from cv_app.profile import Contact, Profile
 
 TEMPLATE_VERSION = "1"
@@ -89,7 +90,9 @@ def _city(location: str) -> str:
     return re.sub(r"\s*\([^)]*\)", "", location).strip()
 
 
-def contact_items(contact: Contact) -> list[ContactItem]:
+def contact_items(contact: Contact, settings: Settings | None = None) -> list[ContactItem]:
+    """Pozycje kontaktu; linki pod zablokowanymi domenami (np. vh.net.pl) są pomijane."""
+    settings = settings or get_settings()
     items: list[ContactItem] = []
     if contact.phone:
         items.append(ContactItem("phone", contact.phone, "tel:" + contact.phone.replace(" ", "")))
@@ -103,7 +106,7 @@ def contact_items(contact: Contact) -> list[ContactItem]:
         ("globe", contact.website),
         ("link", contact.linkedin),
     ):
-        if url:
+        if url and not is_blocked(url, settings):
             items.append(ContactItem(icon, _short_url(url), url))
     return items
 
@@ -128,7 +131,7 @@ def build_context(profile: Profile, settings: Settings) -> RenderContext:
     photo = find_photo(settings) if profile.contact.photo else None
     return RenderContext(
         name=profile.contact.name,
-        contact=contact_items(profile.contact),
+        contact=contact_items(profile.contact, settings),
         photo_data_uri=_data_uri(photo) if photo else None,
     )
 
@@ -157,7 +160,9 @@ def _env() -> Environment:
     )
 
 
-def render_html(blocks: CVBlocks, ctx: RenderContext) -> str:
+def render_html(blocks: CVBlocks, ctx: RenderContext, settings: Settings | None = None) -> str:
+    """HTML CV; niedozwolone linki przy projektach są usuwane przed renderem."""
+    blocks = strip_links(blocks, settings or get_settings())
     env = _env()
     css = (CV_TEMPLATE_DIR / "cv.css").read_text(encoding="utf-8")
     return env.get_template("cv.html").render(

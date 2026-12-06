@@ -20,6 +20,7 @@ class MailOffer(BaseModel):
     company: str | None = None
     locations: list[str] = Field(default_factory=list)
     salary: str | None = None
+    work_modes: list[str] = Field(default_factory=list)  # "office" / "hybrid" / "remote"
     mail_message_id: str | None = None
     mail_date: datetime | None = None
 

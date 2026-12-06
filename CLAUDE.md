@@ -91,6 +91,9 @@ Reguły z calloutów `[!important]` sprawdza walidator w każdym CV:
 - Azure: brak doświadczenia, nigdy w CV.
 - Pola „DO UZUPEŁNIENIA” i „DO POTWIERDZENIA” są pomijane.
 - Każda technologia w CV musi istnieć w profilu; limity długości bloków z szablonu.
+- Linki przy projektach tylko do repozytoriów (GitHub/GitLab), nigdy adresy działających
+  aplikacji z pola `**Produkcyjnie:**`; linki pod domeną `vh.net.pl` (strona CV) usuwane
+  z całego CV, także z kontaktu (`links.py`, ustawienia `cv_link_*_domains`).
 
 Reguły czytaj z plików profilu, gdzie się da, zamiast je duplikować w kodzie.
 
@@ -115,6 +118,9 @@ Reguły czytaj z plików profilu, gdzie się da, zamiast je duplikować w kodzie
   z adresem w base64 w ścieżce, numer = slug z `/job/<slug>`) i theprotocol.it
   (`jobalert@mailing.theprotocol.it`, numer = uuid z `,oferta,<uuid>`). Wspólne
   narzędzia (odpakowanie trackerów, czyszczenie adresów) w `portals/common.py`.
+- Tryb pracy (`Offer.work_modes`: `office` / `hybrid` / `remote`, może być kilka;
+  „office” = stacjonarny) czyta `work_mode.py` ze strony oferty, a gdy jej nie ma,
+  z maila. Panel pokazuje go przy ofercie i filtruje listę po trybie.
 - Ta sama oferta z kilku portali: deduplikacja po tytule i firmie (bez dopisków o płci
   i form prawnych), pierwsza zapisana wygrywa.
 - Pobieranie stron ofert: wolno (1 strona / 2 s), z cache; gdy się nie uda, oferta

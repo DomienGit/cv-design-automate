@@ -164,8 +164,14 @@ def test_filter_tags_only_from_stack(profile):
         "Python",
     ]
     assert filter_tags(["Kubernetes"], faktury) == ["Python 3.12", "Flask", "Docker Compose"]
-    assert project_link(faktury) == "faktury.example.com"
-    assert project_link(profile.project("infra-demo")) == "github.com/example/infra"
+
+
+def test_project_link_only_repositories(profile, settings):
+    # Adres działającej aplikacji („Produkcyjnie”) nigdy; zostaje repozytorium.
+    assert project_link(profile.project("Faktury AI"), settings) == "github.com/example/faktury"
+    assert project_link(profile.project("infra-demo"), settings) == "github.com/example/infra"
+    # Link spoza GitHuba/GitLaba (strona projektu) też odpada.
+    assert project_link(profile.project("sieciak-api"), settings) is None
 
 
 def test_generate_blocks_pl(profile, quick):
@@ -178,7 +184,9 @@ def test_generate_blocks_pl(profile, quick):
     infra, faktury = blocks.projects
     assert infra.name == "infra-demo" and infra.link == "github.com/example/infra"
     assert infra.tags == ["AWS", "Terraform"]  # Ansible spoza stacku wycięty
-    assert faktury.link == "faktury.example.com"
+    assert faktury.link == "github.com/example/faktury"  # bez adresu aplikacji
+    assert "faktury.example.com" not in result.prompt
+    assert "Nie wpisuj nigdzie w CV adresów stron" in result.prompt
     assert [(lang.name, lang.level) for lang in blocks.languages] == [
         ("Polski", "ojczysty"),
         ("Angielski", "B1"),
