@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
     open_browser: bool = True
+    # Przy starcie: tryb pracy starszych ofert z zapisanych stron (w tle, bez sieci).
+    backfill_on_start: bool = True
 
     # Ścieżki danych.
     data_dir: Path = Field(default_factory=default_data_dir)

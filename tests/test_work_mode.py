@@ -135,3 +135,26 @@ def test_backfill_from_cached_pages(settings):
         assert old.work_modes == ["hybrid", "remote"]
         assert no_page.work_modes == []
         assert logs
+
+
+def test_panel_start_backfills_work_modes(settings):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from cv_app.app import create_app
+
+    engine = make_engine(settings)
+    init_db(engine)
+    PageCache(settings).put("theprotocol", "uuid-1", THEPROTOCOL)
+    with Session(engine) as session:
+        session.add(Offer(source="theprotocol", external_id="uuid-1", title="Help desk"))
+        session.commit()
+    settings.backfill_on_start = True
+    with TestClient(create_app(settings)) as c:
+        for _ in range(50):
+            offers = c.get("/api/offers").json()["offers"]
+            if offers[0]["work_modes"]:
+                break
+            time.sleep(0.05)
+    assert offers[0]["work_modes"] == ["hybrid", "remote"]

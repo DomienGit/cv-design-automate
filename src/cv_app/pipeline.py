@@ -97,6 +97,9 @@ def fetch_offers(
         log(f"Profil: {exc} (filtr działa bez reguł profilu)")
         profile = None
 
+    with Session(engine) as session:
+        backfill_work_modes(settings, session, log)  # także gdy Gmail zawiedzie
+
     log(f"Łączę z Gmailem, maile z ostatnich {settings.fetch_days_back} dni...")
     try:
         service = gmail.build_service(gmail.load_credentials(settings, interactive=interactive))

@@ -26,6 +26,7 @@ def settings(tmp_path) -> Settings:
         cv_output_dir=tmp_path / "cv",
         gmail_credentials_path=tmp_path / "config" / "credentials.json",
         open_browser=False,
+        backfill_on_start=False,
     )
 
 
