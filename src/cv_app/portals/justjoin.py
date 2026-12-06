@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup, Tag
 from cv_app.mail import MailMessage
 from cv_app.portals.base import MailOffer
 from cv_app.portals.common import clean_url, text_of, unwrap_tracking
+from cv_app.work_mode import modes_from_text
 
 OFFER_URL = re.compile(r"^https?://(?:www\.)?justjoin\.it/job-offer/([\w-]+)", re.I)
 
@@ -65,6 +66,7 @@ class JustJoinAdapter:
                 company=_first(a, "company-name"),
                 locations=[city] if city else [],
                 salary=_salary(a),
+                work_modes=modes_from_text(*(text_of(n) for n in a.select(".offer-details"))),
                 mail_message_id=message.id if message else None,
                 mail_date=message.date if message else None,
             )

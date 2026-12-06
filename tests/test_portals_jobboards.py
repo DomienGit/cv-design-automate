@@ -71,6 +71,7 @@ def test_justjoin_offers():
     assert net.company == "Firma Testowa Sp. z o.o."
     assert net.locations == ["Katowice"]
     assert net.salary == "5000 - 8000 PLN"
+    assert net.work_modes == ["hybrid"]  # „Hybrid” w ``offer-details``
     assert net.mail_message_id == "msg-justjoin"
     assert admin.title == "Młodszy Administrator Systemów Linux (k/m/n)"
     assert admin.salary is None  # „Undisclosed salary”
@@ -93,6 +94,8 @@ def test_nofluff_offers_from_tracked_links():
     assert admin.salary == "11 340 - 13 440 PLN"
     assert python.company == "Przykład"
     assert python.locations == ["Zdalnie"]
+    assert python.work_modes == ["remote"]
+    assert admin.work_modes == []
     assert python.salary is None
 
 

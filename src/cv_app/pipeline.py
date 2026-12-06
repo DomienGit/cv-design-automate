@@ -126,7 +126,38 @@ def fetch_offers(
                 log(f"    błąd: {error} (zostają dane z maila)")
             elif offer.incomplete:
                 log("    niepełna: strona bez wymagań i obowiązków")
+        backfill_work_modes(settings, session, log)
     return result
+
+
+def backfill_work_modes(settings: Settings, session: Session, log: Log = print) -> int:
+    """Uzupełnia tryb pracy ofert zapisanych wcześniej, z zapisanych stron (bez sieci).
+
+    Oferty pobrane przed dodaniem trybu pracy mają pustą listę; ich strony zwykle są
+    w cache, więc wystarczy je odczytać ponownie. Zwraca liczbę uzupełnionych ofert.
+    """
+    from sqlmodel import select
+
+    from cv_app.offer_page import PageCache, work_modes_from_html
+
+    cache = PageCache(settings)
+    updated = 0
+    for offer in session.exec(select(Offer)).all():
+        if offer.work_modes:
+            continue
+        path = cache.path(offer.source, offer.external_id)
+        if not path.is_file():
+            continue
+        html = path.read_text(encoding="utf-8", errors="replace")
+        modes = work_modes_from_html(html)
+        if modes:
+            offer.work_modes = modes
+            session.add(offer)
+            updated += 1
+    if updated:
+        session.commit()
+        log(f"Tryb pracy uzupełniony z zapisanych stron: {updated} ofert")
+    return updated
 
 
 def enrich_offer(session: Session, pages: OfferPageService, offer: Offer) -> str | None:

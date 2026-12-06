@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup, Tag
 from cv_app.mail import MailMessage
 from cv_app.portals.base import MailOffer
 from cv_app.portals.common import looks_like_salary, text_of, unwrap_tracking
+from cv_app.work_mode import modes_from_text
 
 OFFER_URL = re.compile(
     r"^https?://(?:www\.)?nofluffjobs\.com/(?:(?:pl|en|cz|sk|hu|ua)/)?job/([\w-]+)", re.I
@@ -80,6 +81,7 @@ class NoFluffAdapter:
                 company=company,
                 locations=places,
                 salary=salary,
+                work_modes=modes_from_text(*places),  # np. miejsce „Zdalnie”
                 mail_message_id=message.id if message else None,
                 mail_date=message.date if message else None,
             )

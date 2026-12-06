@@ -29,6 +29,7 @@ from cv_app.pipeline import (
     restore_offer,
 )
 from cv_app.portals import source_label
+from cv_app.work_mode import WORK_MODE_LABELS, sort_modes
 
 PACKAGE_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
@@ -64,6 +65,8 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
         match = read_match_report(settings, offer.id or 0) if data["has_preview"] else None
         data["match"] = match.model_dump() if match else None
         data["source_label"] = source_label(offer.source)
+        data["work_modes"] = sort_modes(offer.work_modes)
+        data["work_mode_labels"] = [WORK_MODE_LABELS[m] for m in data["work_modes"]]
         return data
 
     def list_offers(session: Session) -> dict[str, list[dict[str, object]]]:
@@ -92,6 +95,15 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, session: Annotated[Session, Depends(get_session)]) -> HTMLResponse:
         current: Job | None = jobs.current
+        groups = list_offers(session)
+        work_modes = [
+            {
+                "code": mode.value,
+                "label": label,
+                "count": sum(mode.value in o["work_modes"] for o in groups["offers"]),
+            }
+            for mode, label in WORK_MODE_LABELS.items()
+        ]
         return templates.TemplateResponse(
             request,
             "index.html",
@@ -99,7 +111,8 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
                 "settings": settings.public_view(),
                 "version": __version__,
                 "job": current.view() if current else None,
-                **list_offers(session),
+                "work_modes": work_modes,
+                **groups,
             },
         )
 

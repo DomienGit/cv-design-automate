@@ -245,3 +245,36 @@ def test_delete_rejected_offer_and_errors(panel):
 
     assert panel.post(f"/api/offers/{offer_id}/delete").status_code == 200
     assert panel.get("/api/offers").json()["rejected"] == []
+
+
+def test_offer_list_shows_work_modes_and_filter(settings):
+    from cv_app.db import init_db, make_engine
+
+    engine = make_engine(settings)
+    init_db(engine)
+    with Session(engine) as session:
+        session.add_all(
+            [
+                Offer(source="pracuj", external_id="1", title="Admin", work_modes=["office"]),
+                Offer(
+                    source="justjoin",
+                    external_id="2",
+                    title="DevOps",
+                    work_modes=["hybrid", "remote"],
+                ),
+                Offer(source="nofluff", external_id="3", title="Bez trybu"),
+            ]
+        )
+        session.commit()
+    with TestClient(create_app(settings)) as c:
+        offers = {o["title"]: o for o in c.get("/api/offers").json()["offers"]}
+        html = c.get("/").text
+    assert offers["DevOps"]["work_mode_labels"] == ["hybrydowy", "zdalny"]
+    assert offers["Bez trybu"]["work_modes"] == []
+    assert 'data-work-modes="hybrid remote"' in html
+    assert '<span class="tag mode-tag" title="Tryb pracy">stacjonarny</span>' in html
+    for code in ("office", "hybrid", "remote"):
+        assert f'name="work-mode" value="{code}"' in html
+    filter_html = html.split('class="work-mode-filter"')[1].split("</div>")[0]
+    assert 'stacjonarny\n          <span class="muted">(1)</span>' in filter_html
+    assert 'zdalny\n          <span class="muted">(1)</span>' in filter_html
