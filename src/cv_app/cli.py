@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
+import sys
 import threading
 import webbrowser
 
@@ -133,6 +136,45 @@ def cv_match(settings: Settings, offer_id: int) -> int:
     return 0
 
 
+GRACEFUL_SHUTDOWN_SECONDS = 3
+
+
+def open_browser_later(url: str, delay: float = 1.0) -> threading.Thread:
+    """Otwiera kartę chwilę po starcie serwera, w wątku-demonie.
+
+    ``webbrowser.open`` potrafi czekać, aż przeglądarka się zamknie (np. gdy zmienna
+    ``BROWSER`` wskazuje zwykłą komendę). Zwykły wątek blokowałby wtedy wyjście
+    z programu po Ctrl+C, a port zostawałby zajęty.
+    """
+
+    def run() -> None:
+        threading.Event().wait(delay)
+        with contextlib.suppress(Exception):  # brak przeglądarki nie może psuć panelu
+            webbrowser.open(url)
+
+    thread = threading.Thread(target=run, name="open-browser", daemon=True)
+    thread.start()
+    return thread
+
+
+def exit_if_threads_linger() -> None:
+    """Kończy proces od razu, jeśli po zatrzymaniu serwera wiszą zwykłe wątki.
+
+    Python przy wyjściu czeka na wszystkie wątki, które nie są demonami (np. wątek
+    biblioteki zablokowany na sieci). Serwer jest już zamknięty, a baza zamknięta
+    w ``lifespan``, więc nie ma na co czekać: wychodzimy bez czekania na nie.
+    """
+    lingering = [
+        t for t in threading.enumerate() if t is not threading.main_thread() and not t.daemon
+    ]
+    if lingering:
+        names = ", ".join(t.name for t in lingering)
+        print(f"Zamykam mimo działających wątków: {names}", file=sys.stderr)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     settings = build_settings(args)
@@ -147,11 +189,23 @@ def main(argv: list[str] | None = None) -> None:
     app = create_app(settings)
 
     if settings.open_browser:
-        # Otwórz kartę chwilę po starcie serwera.
-        threading.Timer(1.0, webbrowser.open, args=(settings.panel_url,)).start()
+        open_browser_later(settings.panel_url)
 
     print(f"Panel CV: {settings.panel_url}  (Ctrl+C kończy pracę)")
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
+    try:
+        uvicorn.run(
+            app,
+            host=settings.host,
+            port=settings.port,
+            log_level="info",
+            # Po Ctrl+C nie czekaj w nieskończoność na otwarte połączenia przeglądarki.
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
+        )
+    except KeyboardInterrupt:
+        pass  # uvicorn po zamknięciu ponawia Ctrl+C; to zwykłe zakończenie pracy
+    finally:
+        exit_if_threads_linger()
+    print("Panel zamknięty.")
 
 
 if __name__ == "__main__":
