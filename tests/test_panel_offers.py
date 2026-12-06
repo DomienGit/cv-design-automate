@@ -1,8 +1,7 @@
-"""Panel: przycisk „Pobierz oferty”, lista ofert, przywracanie i podgląd CV."""
+"""Panel: przycisk „Pobierz oferty”, lista ofert, przywracanie i usuwanie ofert."""
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -12,7 +11,6 @@ from test_gmail import FakeService, raw_mail
 
 from cv_app import gmail, offer_page
 from cv_app.app import create_app
-from cv_app.claude_client import FakeClaude, use_runner
 from cv_app.jobs import Job, JobBusy, JobRunner
 from cv_app.models import Offer, OfferStatus
 from cv_app.pipeline import PipelineError
@@ -59,7 +57,7 @@ def test_fetch_offers_job_lists_offers(panel):
     html = panel.get("/").text
     for offer in data["offers"]:
         assert offer["title"] in html
-    assert "Podgląd CV" in html
+    assert "Zmień CV" in html and "Aplikuję" in html
     assert "gotowe" in html  # ostatnie zadanie widać po odświeżeniu
 
     again = panel.post("/api/offers/fetch").json()
@@ -98,42 +96,6 @@ def test_restore_rejected_offer(panel):
     assert [o["id"] for o in data["offers"]] == [offer_id]
     assert data["rejected"] == []
     assert panel.fetched == ["https://www.pracuj.pl/praca/x,oferta,9"]
-
-
-def test_cv_preview_job_and_pdf(panel, settings, monkeypatch):
-    from test_generator import answer
-
-    from cv_app.fit import ColumnFit, FitReport
-
-    shutil.copytree(FIXTURES / "profile_sample", settings.notes_dir)
-    offer_id = _add_offer(panel)
-    report = FitReport(
-        main=ColumnFit(overflow_mm=0, free_mm=10), side=ColumnFit(overflow_mm=0, free_mm=3)
-    )
-    monkeypatch.setattr("cv_app.fit.measure_fit", lambda html, s: report)
-
-    def fake_pdf(html, out, s):
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"%PDF-1.4 test")
-        return out
-
-    monkeypatch.setattr("cv_app.render.render_pdf", fake_pdf)
-
-    assert panel.get(f"/offers/{offer_id}/cv-preview.pdf").status_code == 404
-    with use_runner(FakeClaude([answer()])):
-        job = panel.post(f"/api/offers/{offer_id}/cv-preview").json()
-    assert job["status"] == "done", job
-    assert job["result"]["pdf_url"] == f"/offers/{offer_id}/cv-preview.pdf"
-
-    r = panel.get(job["result"]["pdf_url"])
-    assert r.status_code == 200
-    assert r.headers["content-type"] == "application/pdf"
-    assert r.content.startswith(b"%PDF")
-    assert "Otwórz PDF" in panel.get("/").text
-
-
-def test_cv_preview_unknown_offer(panel):
-    assert panel.post("/api/offers/999/cv-preview").status_code == 404
 
 
 def test_only_one_job_at_a_time(panel):
@@ -186,38 +148,13 @@ def test_offer_shows_source_portal(panel):
     assert "No Fluff Jobs" in panel.get("/").text
 
 
-def test_panel_shows_validator_warnings(panel, settings):
-    from cv_app.pipeline import PreviewReport, preview_path, write_preview_report
-
+def test_delete_offer_hides_it(panel):
     offer_id = _add_offer(panel)
-    pdf = preview_path(settings, offer_id)
-    pdf.parent.mkdir(parents=True, exist_ok=True)
-    pdf.write_bytes(b"%PDF")
-    write_preview_report(
-        settings, offer_id, PreviewReport(ok=False, problems=["Usuń „Azure” z całego CV"])
-    )
-    html = panel.get("/").text
-    assert "CV nie przeszło walidatora (1)" in html and "Usuń „Azure”" in html
-
-    write_preview_report(settings, offer_id, PreviewReport(ok=True))
-    assert "CV zgodne z regułami" in panel.get("/").text
-
-
-def test_delete_offer_hides_it_and_removes_preview(panel, settings):
-    from cv_app.pipeline import PreviewReport, blocks_path, preview_path, write_preview_report
-
-    offer_id = _add_offer(panel)
-    pdf = preview_path(settings, offer_id)
-    pdf.parent.mkdir(parents=True, exist_ok=True)
-    pdf.write_bytes(b"%PDF")
-    write_preview_report(settings, offer_id, PreviewReport(ok=True))
-    blocks_path(settings, offer_id).write_text("{}", encoding="utf-8")
     assert 'data-action="delete"' in panel.get("/").text
 
     r = panel.post(f"/api/offers/{offer_id}/delete")
     assert r.status_code == 200 and r.json() == {"deleted": offer_id}
     assert panel.get("/api/offers").json() == {"offers": [], "rejected": []}
-    assert not list(pdf.parent.iterdir())
     with Session(panel.app.state.engine) as session:
         assert session.get(Offer, offer_id).status == OfferStatus.HIDDEN  # dedup pamięta
 

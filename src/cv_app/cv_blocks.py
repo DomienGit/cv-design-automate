@@ -1,12 +1,11 @@
 """Schemat bloków CV: JSON niezależny od wyglądu.
 
-Bloki wypełnia generator (AI wybiera i przeformułowuje treść z profilu), a szablon HTML
-tylko je wyświetla. Dane kontaktowe (telefon, e-mail, adres, linki) nie są częścią
-bloków: wstawiamy je lokalnie przy renderze, więc nie trafiają do promptu.
+Bloki to źródło CV z biblioteki (plik ``.json`` obok PDF, robiony ręcznie), a szablon
+HTML tylko je wyświetla. Dane kontaktowe (telefon, e-mail, adres, linki) nie są częścią
+bloków: wstawiamy je lokalnie przy renderze z profilu.
 
-Limity mają dwa poziomy: ``TARGET`` to długości, o które prosimy AI, a ``HARD_MAX``
-to twarda granica schematu (z zapasem na „~” z planu). Dopasowanie do jednej strony
-mierzy osobno Playwright.
+Limity mają dwa poziomy: ``TARGET`` to zalecane długości, a ``HARD_MAX`` to twarda
+granica schematu (z zapasem na „~” z planu).
 """
 
 from __future__ import annotations

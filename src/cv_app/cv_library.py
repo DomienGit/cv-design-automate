@@ -14,8 +14,9 @@ Pliki o tej samej nazwie w jednym folderze to jedno CV (np. ``cv-aws.pdf`` +
 Dopasowanie jest deterministyczne (bez AI): z oferty bierzemy listę technologii
 (tagi z portalu + technologie z profilu, które padają w tytule, wymaganiach
 i obowiązkach), w każdym CV szukamy tych samych nazw i liczymy pokrycie w procentach.
-Podfolder o kategorii oferty (z filtra trafności) dostaje premię. AI decyduje potem
-tylko na podstawie kilku najlepszych CV (:mod:`cv_app.cv_match`).
+Podfolder o kategorii oferty (z filtra trafności) dostaje premię. Skrypt przypisuje
+ofercie najlepiej pasujące CV; Dominik może je zmienić w panelu. Aplikacja nie tworzy
+ani nie edytuje CV: nowe CV Dominik robi sam i wrzuca do biblioteki.
 """
 
 from __future__ import annotations
@@ -23,24 +24,30 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from cv_app.cv_blocks import CVBlocks
-from cv_app.generator import CATEGORY_KEYWORDS, blocks_text
 from cv_app.models import Offer
-from cv_app.relevance import CATEGORIES, _contains, normalize
+from cv_app.profile import QUALIFIER_WORDS
+from cv_app.relevance import CATEGORIES, _contains, classify_title, normalize
+
+if TYPE_CHECKING:
+    from cv_app.config import Settings
+    from cv_app.profile import Profile
 
 SOURCE_EXTS = (".json", ".md", ".txt")
 LIBRARY_EXTS = (*SOURCE_EXTS, ".pdf")
 CATEGORY_BONUS = 10  # punkty za podfolder pasujący do kategorii oferty
 
-Action = Literal["use", "edit", "new"]
-ACTION_LABELS: dict[str, str] = {
-    "use": "gotowe CV bez zmian",
-    "edit": "edycja gotowego CV",
-    "new": "nowe CV",
+# Dodatkowe słowa w nazwach podfolderów (obok słów kategorii z filtra trafności).
+FOLDER_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "admin": ("administrator", "admin", "linux"),
+    "devops": ("devops", "cloud"),
+    "helpdesk": ("helpdesk", "wsparcie"),
+    "python": ("python", "backend"),
+    "ai": ("ai", "automatyzacje"),
 }
 
 # Klauzula RODO w stopce: nie jest treścią CV (i ma słowa typu „pracodawca”).
@@ -49,9 +56,6 @@ _CLAUSE = re.compile(
     r"i agree to the processing).*",
     re.IGNORECASE | re.DOTALL,
 )
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE = re.compile(r"(?<!\w)\+?\d[\d \-()]{7,}\d(?!\w)")
-_URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+\.(?:pl|com|dev|io|net|org)(?:/\S*)?", re.I)
 _POLISH = re.compile(r"[ąćęłńóśźż]", re.I)
 _EN_WORDS = re.compile(r"\b(?:the|and|with|of|in|for|projects?|skills|education)\b", re.I)
 
@@ -96,7 +100,7 @@ def folder_category(name: str) -> str | None:
     for category, keywords in CATEGORIES.items():
         if any(_contains(text, k) for k in keywords):
             return category
-    for category, keywords in CATEGORY_KEYWORDS.items():
+    for category, keywords in FOLDER_KEYWORDS.items():
         if any(_contains(text, k) for k in keywords):
             return category
     return None
@@ -106,14 +110,9 @@ def strip_clause(text: str) -> str:
     return _CLAUSE.sub("", text).strip()
 
 
-def anonymize(text: str, private: list[str] | None = None) -> str:
-    """Tekst CV do promptu: bez e-maili, telefonów, adresów stron i danych kontaktowych."""
-    for value in sorted(filter(None, private or []), key=len, reverse=True):
-        text = re.sub(re.escape(value), " ", text, flags=re.IGNORECASE)
-    text = _EMAIL.sub(" ", text)
-    text = _URL.sub(" ", text)
-    text = _PHONE.sub(" ", text)
-    return "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
+# Tekst PDF z biblioteki: odczyt pypdf trwa, a panel skanuje bibliotekę przy każdym
+# wyświetleniu, więc pamiętamy wynik dla (ścieżka, czas modyfikacji, rozmiar).
+_PDF_TEXT_CACHE: dict[tuple[str, int, int], str] = {}
 
 
 def pdf_text(path: Path) -> str:
@@ -121,18 +120,30 @@ def pdf_text(path: Path) -> str:
     from pypdf.errors import PyPdfError
 
     try:
+        stat = path.stat()
+    except OSError as exc:
+        raise LibraryError(f"{path.name}: nie udało się odczytać PDF ({exc})") from exc
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key in _PDF_TEXT_CACHE:
+        return _PDF_TEXT_CACHE[key]
+    try:
         reader = PdfReader(path)
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
     except (PyPdfError, OSError, ValueError) as exc:
         raise LibraryError(f"{path.name}: nie udało się odczytać PDF ({exc})") from exc
+    _PDF_TEXT_CACHE[key] = text
+    return text
 
 
 def blocks_full_text(blocks: CVBlocks) -> str:
-    skills = [s for g in blocks.skill_groups for s in g.skills]
-    tags = [t for p in blocks.projects for t in p.tags]
-    names = [p.name for p in blocks.projects]
-    langs = [f"{lang.name} {lang.level}" for lang in blocks.languages]
-    return "\n".join([blocks_text(blocks), *names, *skills, *tags, *langs])
+    parts = [blocks.title, blocks.summary]
+    for project in blocks.projects:
+        parts += [project.name, *project.points, *project.tags]
+    for edu in blocks.education:
+        parts += [edu.school, edu.subtitle or "", *edu.items]
+    parts += [s for g in blocks.skill_groups for s in g.skills]
+    parts += [f"{lang.name} {lang.level}" for lang in blocks.languages]
+    return "\n".join(parts)
 
 
 def _stem(path: Path) -> str:
@@ -211,6 +222,56 @@ def scan_library(root: Path) -> tuple[list[LibraryCV], list[str]]:
             )
         )
     return out, warnings
+
+
+# --- słownik technologii z profilu ------------------------------------------------------
+
+# „Azure: brak doświadczenia, nigdy nie wpisywać do CV” / „Azure: nigdy nie wpisywać do CV”
+_FORBIDDEN_TECH = re.compile(
+    r"([A-Z][\w.+#/-]*)\s*:\s*(?:brak doświadczenia[,.]?\s*)?nigdy nie wpisywać do CV",
+    re.IGNORECASE,
+)
+_QUALIFIERS = ("podstawy", "basics", "basic", "teoria", "theory", *QUALIFIER_WORDS)
+
+
+def _base(name: str) -> str:
+    """„podstawy Ansible (teoria)” → „ansible”; „AWS (EC2, VPC)” → „aws”."""
+    text = re.sub(r"\(.*?\)", " ", name)
+    words = [w for w in normalize(text).split() if w not in _QUALIFIERS]
+    return " ".join(words).strip(" ,;:-")
+
+
+def _aliases(name: str) -> list[str]:
+    """Nazwy, pod którymi umiejętność może wystąpić w CV.
+
+    „Bash/Shell” → bash/shell, bash, shell; „React + Vite” → react, vite;
+    „Nginx (reverse proxy, SSL/TLS)” → nginx, reverse proxy, ssl/tls, ssl, tls.
+    """
+    out = [_base(name)]
+    inner = re.findall(r"\((.*?)\)", name)
+    parts = [p for chunk in inner for p in chunk.split(",")]
+    for part in [re.sub(r"\(.*?\)", " ", name), *parts]:
+        base = _base(part)
+        out.append(base)
+        out += [_base(p) for p in re.split(r"\s*(?:/|\+|&|\bi\b|\band\b)\s*", base)]
+    return [a for a in dict.fromkeys(out) if a]
+
+
+def known_technologies(profile: Profile) -> list[str]:
+    """Znormalizowane nazwy technologii z profilu (pula umiejętności i stacki projektów)."""
+    names = [skill.name for skill in profile.all_skills]
+    names += [tech for project in profile.projects for tech in project.stack]
+    return list(dict.fromkeys(alias for name in names for alias in _aliases(name)))
+
+
+def forbidden_technologies(profile: Profile) -> list[str]:
+    """Technologie, których nigdy nie ma w CV (z reguł profilu, np. Azure)."""
+    found: list[str] = []
+    for rule in profile.rules:
+        for m in _FORBIDDEN_TECH.finditer(rule.text):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+    return found
 
 
 # --- dopasowanie -----------------------------------------------------------------------
@@ -315,9 +376,49 @@ def rank(
     )
 
 
-def decide_by_score(score: int, *, use_threshold: int, edit_threshold: int) -> Action:
-    if score >= use_threshold:
-        return "use"
-    if score >= edit_threshold:
-        return "edit"
-    return "new"
+def offer_category(offer: Offer, settings: Settings) -> str | None:
+    if offer.category:
+        return offer.category
+    return classify_title(offer.title, settings).category
+
+
+@dataclass
+class Matcher:
+    """Biblioteka i słownik z profilu wczytane raz, do dopasowania wielu ofert."""
+
+    settings: Settings
+    cvs: list[LibraryCV]
+    warnings: list[str]
+    vocabulary: list[str]
+    exclude: list[str]
+
+    @classmethod
+    def load(cls, settings: Settings) -> Matcher:
+        """Bez profilu dopasowanie też działa, tylko na samych tagach technologii z portalu."""
+        from cv_app.profile import ProfileError, load_profile
+
+        cvs, warnings = scan_library(settings.cv_library_dir)
+        try:
+            profile = load_profile(settings)
+        except ProfileError as exc:
+            warnings.append(f"profil: {exc} (dopasowanie tylko po tagach z portalu)")
+            return cls(settings, cvs, warnings, [], [])
+        return cls(
+            settings, cvs, warnings, known_technologies(profile), forbidden_technologies(profile)
+        )
+
+    def rank(self, offer: Offer) -> list[Candidate]:
+        return rank(
+            self.cvs,
+            offer,
+            vocabulary=self.vocabulary,
+            category=offer_category(offer, self.settings),
+            exclude=self.exclude,
+        )
+
+    def best(self, offer: Offer) -> Candidate | None:
+        ranked = self.rank(offer)
+        return ranked[0] if ranked else None
+
+    def get(self, key: str) -> LibraryCV | None:
+        return next((cv for cv in self.cvs if cv.key == key), None)

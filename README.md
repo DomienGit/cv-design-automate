@@ -1,6 +1,7 @@
 # cv-design-automate
 
-Lokalna aplikacja do tworzenia CV dopasowanych do ofert pracy z maila. Działa tylko
+Lokalna aplikacja, która zbiera oferty pracy z maila i do każdej dobiera najlepiej
+pasujące CV z Twojej biblioteki gotowych CV. Działa tylko
 na Twoim komputerze i tylko wtedy, gdy ją uruchomisz: panel otwiera się w przeglądarce
 pod `http://127.0.0.1:8765/`, a po zamknięciu nic nie działa w tle.
 
@@ -25,8 +26,9 @@ Do PDF potrzebny jest Chromium dla Playwrighta (raz, po `uv sync`):
 uv run playwright install chromium
 ```
 
-Do generowania treści CV potrzebny jest [Claude Code](https://claude.com/claude-code)
-zalogowany na Twoje konto claude.ai (komenda `claude` w `PATH`).
+Aplikacja nie tworzy ani nie edytuje CV. [Claude Code](https://claude.com/claude-code)
+(komenda `claude` w `PATH`) jest potrzebny tylko do odczytu wymagań ze strony oferty,
+gdy w HTML nie ma ich sekcji; można to wyłączyć (`CV_APP_OFFER_AI_EXTRACTION=false`).
 
 ## Ustawienia
 
@@ -78,20 +80,24 @@ W folderze `cv/` (zmienna `CV_APP_CV_LIBRARY_DIR`) trzymaj gotowe CV w podfolder
 per stanowisko, np. `cv/DevOps/`, `cv/Helpdesk/`, `cv/Administrator Linux/`. Folder
 jest w `.gitignore`, bo CV mają dane osobowe.
 
-Przycisk „Dobierz CV” przy ofercie (albo `uv run cv-app --cv-match 5`):
+Nowe CV robisz sam i wrzucasz do biblioteki: PDF, opcjonalnie ze źródłem o tej samej
+nazwie (`cv-aws.pdf` + `cv-aws.json` z blokami CV albo `cv-aws.md`). Źródło jest
+dokładniejsze do dopasowania niż tekst wyciągnięty z PDF; z samego `.json` panel
+zrobi PDF z szablonu.
 
-1. skrypt (bez AI) czyta CV z biblioteki i liczy pokrycie technologii z oferty;
-   podfolder pasujący do kategorii oferty dostaje premię,
-2. AI dostaje tylko 3 najlepsze CV (bez telefonu, e-maila i linków) i decyduje:
-   gotowe CV bez zmian, edycja albo nowe CV (progi startowe: od 80% bez zmian,
-   od 50% edycja),
-3. wynik zawsze przechodzi przez walidator reguł profilu; gotowe CV, które łamie
-   reguły, jest poprawiane.
+Dobór CV (skrypt, bez AI):
 
-Najlepiej trzymać obok PDF źródło o tej samej nazwie: `cv-aws.pdf` + `cv-aws.json`.
-Z samego PDF tekst wyciąga skrypt, ale edycja opiera się wtedy tylko na tekście.
-Każde CV z aplikacji ma źródło obok podglądu (`cv-oferta-<nr>.blocks.json` w
-`~/.local/share/cv-app/preview/`), które można skopiować do biblioteki razem z PDF.
+1. po pobraniu ofert każda nowa oferta dostaje jedno, najlepiej pasujące CV z biblioteki:
+   skrypt liczy pokrycie technologii z oferty, a podfolder pasujący do kategorii oferty
+   dostaje premię,
+2. na liście ofert widzisz przypisane CV i wynik w %; „Otwórz CV” pokazuje PDF,
+   „Zmień CV” daje listę CV z biblioteki od najlepiej pasującego,
+3. „Aplikuję” zaznacza oferty, na które aplikujesz (filtr „tylko aplikuję”), „Usuń”
+   usuwa ofertę z listy,
+4. przycisk „Dobierz CV” u góry (albo `uv run cv-app --cv-match`) liczy dobór od nowa,
+   np. po dodaniu CV do biblioteki; CV wybranych ręcznie nie zmienia.
+
+Zakładka „Gotowe CV” pokazuje całą bibliotekę i liczbę ofert z każdym CV.
 
 ## Rozwój
 

@@ -17,7 +17,7 @@ from cv_app.config import Settings
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="cv-app", description="Uruchamia lokalny panel do tworzenia CV."
+        prog="cv-app", description="Uruchamia lokalny panel ofert pracy i doboru CV."
     )
     parser.add_argument("--port", type=int, help="port panelu (domyślnie z ustawień)")
     parser.add_argument(
@@ -34,16 +34,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="pobierz oferty z Gmaila, odfiltruj, pobierz ich strony i zapisz w bazie",
     )
     parser.add_argument(
-        "--cv-preview",
-        type=int,
-        metavar="ID",
-        help="wygeneruj przez Claude CV dla oferty o podanym numerze z bazy (podgląd PDF)",
-    )
-    parser.add_argument(
         "--cv-match",
-        type=int,
-        metavar="ID",
-        help="dobierz CV dla oferty: gotowe z biblioteki (bez zmian lub edytowane) albo nowe",
+        action="store_true",
+        help="dobierz od nowa CV z biblioteki dla wszystkich ofert (bez ręcznie wybranych)",
     )
     return parser.parse_args(argv)
 
@@ -101,36 +94,15 @@ def offers_check(settings: Settings) -> int:
     return 0
 
 
-def cv_preview(settings: Settings, offer_id: int) -> int:
-    """Generuje bloki CV przez Claude, mierzy dopasowanie i zapisuje podgląd PDF."""
+def cv_match(settings: Settings) -> int:
+    """Biblioteka gotowych CV → najlepiej pasujące CV dla każdej oferty (bez AI)."""
     from cv_app.db import init_db, make_engine
-    from cv_app.pipeline import PipelineError, clear_match_report, preview_cv
+    from cv_app.pipeline import assign_cvs
 
     engine = make_engine(settings)
     init_db(engine)
     try:
-        clear_match_report(settings, offer_id)
-        preview_cv(settings, engine, offer_id)
-    except PipelineError as exc:
-        print(exc)
-        return 1
-    finally:
-        engine.dispose()
-    return 0
-
-
-def cv_match(settings: Settings, offer_id: int) -> int:
-    """Biblioteka gotowych CV → wynik skryptu → decyzja AI → podgląd PDF."""
-    from cv_app.db import init_db, make_engine
-    from cv_app.pipeline import PipelineError, match_cv
-
-    engine = make_engine(settings)
-    init_db(engine)
-    try:
-        match_cv(settings, engine, offer_id)
-    except PipelineError as exc:
-        print(exc)
-        return 1
+        assign_cvs(settings, engine, rematch=True)
     finally:
         engine.dispose()
     return 0
@@ -182,10 +154,8 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(gmail_check(settings))
     if args.offers_check:
         raise SystemExit(offers_check(settings))
-    if args.cv_preview is not None:
-        raise SystemExit(cv_preview(settings, args.cv_preview))
-    if args.cv_match is not None:
-        raise SystemExit(cv_match(settings, args.cv_match))
+    if args.cv_match:
+        raise SystemExit(cv_match(settings))
     app = create_app(settings)
 
     if settings.open_browser:
