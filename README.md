@@ -18,6 +18,11 @@ uv sync
 uv run cv-app            # otwiera panel w przeglądarce
 uv run cv-app --no-browser --port 9000
 uv run cv-app --reload   # panel przeładowuje się sam po zmianie kodu lub szablonów
+```
+
+Panel zamyka się po wpisaniu w terminalu `q` i Enter (albo Ctrl+D lub Ctrl+C).
+
+```bash
 uv run cv-app --gmail-check   # logowanie do Gmaila i lista ofert z ostatnich dni
 ```
 

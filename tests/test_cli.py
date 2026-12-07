@@ -108,3 +108,38 @@ def test_exit_watchdog_ends_stuck_process(monkeypatch):
     monkeypatch.setattr(app_module.os, "_exit", exits.append)
     app_module.exit_watchdog(0).join(5)
     assert exits == [0]
+
+
+class _FakeTerminal:
+    def __init__(self, lines: list[str], tty: bool = True) -> None:
+        self.lines = lines
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+    def __iter__(self):
+        return iter(self.lines)
+
+
+def test_q_and_enter_stops_panel(capsys):
+    stops = []
+    thread = cli.listen_for_quit(
+        _FakeTerminal(["hej\n", "q\n", "nie czytane\n"]), lambda: stops.append(True)
+    )
+    thread.join(5)
+    assert stops == [True]
+    assert "wpisz q i Enter" in capsys.readouterr().out  # podpowiedź po nieznanym poleceniu
+
+
+def test_ctrl_d_stops_panel():
+    stops = []
+    cli.listen_for_quit(_FakeTerminal([]), lambda: stops.append(True)).join(5)
+    assert stops == [True]
+
+
+def test_no_terminal_no_listener():
+    """Bez terminala (np. wejście z /dev/null) koniec wejścia nie może zamykać panelu."""
+    stops = []
+    assert cli.listen_for_quit(_FakeTerminal([], tty=False), lambda: stops.append(True)) is None
+    assert stops == []

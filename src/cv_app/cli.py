@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import signal
 import socket
 import sys
 import threading
 import webbrowser
+from collections.abc import Callable
+from typing import TextIO
 
 import uvicorn
 
@@ -182,11 +185,15 @@ def main(argv: list[str] | None = None) -> None:
             "reload_dirs": [str(PACKAGE_DIR)],
             "reload_includes": ["*.py", "*.html", "*.css"],
         }
-        print(f"Panel CV: {settings.panel_url}  (przeładowanie po zmianach, Ctrl+C kończy)")
+        print(f"Panel CV: {settings.panel_url}  (przeładowanie po zmianach)")
     else:
         app = create_app(settings, exit_after_shutdown=EXIT_WATCHDOG_SECONDS)
         extra = {}
-        print(f"Panel CV: {settings.panel_url}  (Ctrl+C kończy pracę)")
+        print(f"Panel CV: {settings.panel_url}")
+    if listen_for_quit(sys.stdin) is not None:
+        print("Zamykanie: wpisz q i Enter (albo Ctrl+D lub Ctrl+C).")
+    else:
+        print("Zamykanie: Ctrl+C.")
     try:
         uvicorn.run(
             app,
@@ -202,6 +209,45 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         exit_if_threads_linger()
     print("Panel zamknięty.")
+
+
+QUIT_WORDS = frozenset({"q", "quit", "exit", "koniec"})
+
+
+def stop_server() -> None:
+    """Zamyka panel tak, jak zrobiłoby to Ctrl+C (sygnał trafia do głównego wątku)."""
+    os.kill(os.getpid(), signal.SIGINT)
+
+
+def listen_for_quit(
+    stream: TextIO, stop: Callable[[], None] = stop_server
+) -> threading.Thread | None:
+    """Czyta polecenia z terminala: ``q`` + Enter albo Ctrl+D zamyka panel.
+
+    Ctrl+C bywa w terminalu przypisane do kopiowania, więc to drugi sposób.
+    Działa tylko, gdy wejście to terminal (inaczej koniec wejścia od razu by zamykał).
+    """
+    try:
+        interactive = stream.isatty()
+    except (AttributeError, ValueError):
+        interactive = False
+    if not interactive:
+        return None
+
+    def run() -> None:
+        try:
+            for line in stream:
+                if line.strip().lower() in QUIT_WORDS:
+                    break
+                if line.strip():
+                    print("Nieznane polecenie. Żeby zamknąć panel, wpisz q i Enter.")
+        except (OSError, ValueError):
+            return  # wejście zamknięte inaczej niż przez Ctrl+D: nie zamykaj panelu
+        stop()
+
+    thread = threading.Thread(target=run, name="quit-listener", daemon=True)
+    thread.start()
+    return thread
 
 
 def port_is_free(host: str, port: int) -> bool:
