@@ -61,7 +61,9 @@ class Offer(SQLModel, table=True):
     mail_message_id: str | None = Field(default=None, index=True)
     mail_date: datetime | None = None
     category: str | None = None  # np. "devops", "helpdesk"
-    incomplete: bool = False  # strona oferty się nie pobrała
+    incomplete: bool = False  # strona się nie pobrała albo nie ma na niej wymagań
+    # Niepełna oferta: oczyszczona treść strony (``offer_page.page_digest``) do skopiowania.
+    description: str | None = None
     fetched_at: datetime | None = None  # kiedy pobrano i odczytano stronę oferty
     filter_reason: str | None = None  # dlaczego filtr przyjął albo odrzucił ofertę
     status: OfferStatus = Field(default=OfferStatus.NEW, index=True)

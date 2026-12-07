@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -20,10 +20,12 @@ from cv_app.cv_library import Matcher
 from cv_app.db import init_db, make_engine
 from cv_app.jobs import Job, JobBusy, JobFn, JobRunner
 from cv_app.models import CV, Offer, OfferStatus
+from cv_app.offer_brief import offer_brief
 from cv_app.pipeline import (
     Log,
     PipelineError,
     assign_cvs,
+    backfill_incomplete,
     backfill_work_modes,
     cv_pdf,
     fetch_offers,
@@ -66,6 +68,7 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
         try:
             with Session(engine) as session:
                 backfill_work_modes(settings, session, lambda msg: logger.info(msg))
+                backfill_incomplete(settings, session, lambda msg: logger.info(msg))
         except Exception:  # panel działa dalej; tryb uzupełni się przy pobieraniu ofert
             logger.exception("Nie udało się uzupełnić trybu pracy z zapisanych stron")
 
@@ -89,6 +92,7 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
         data["source_label"] = source_label(offer.source)
         data["work_modes"] = sort_modes(offer.work_modes)
         data["work_mode_labels"] = [WORK_MODE_LABELS[m] for m in data["work_modes"]]
+        data["brief"] = offer_brief(offer)
         return data
 
     def list_offers(session: Session) -> dict[str, list[dict[str, object]]]:
@@ -200,6 +204,11 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
         session.add(offer)
         session.commit()
         return {"deleted": offer_id}
+
+    @app.get("/api/offers/{offer_id}/brief", response_class=PlainTextResponse)
+    def api_brief(offer_id: int, session: Annotated[Session, Depends(get_session)]) -> str:
+        """Najważniejsze informacje o ofercie jako tekst do wklejenia w narzędzie do CV."""
+        return offer_brief(get_offer(session, offer_id))
 
     @app.post("/api/offers/{offer_id}/applied")
     def api_applied(

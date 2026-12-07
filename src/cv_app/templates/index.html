@@ -79,7 +79,7 @@
             {% if o.category %}<span class="tag">{{ o.category }}</span>{% endif %}
             {% for label in o.work_mode_labels %}<span class="tag mode-tag" title="Tryb pracy">{{ label }}</span>{% endfor %}
             {% if o.language %}<span class="tag">{{ o.language | upper }}</span>{% endif %}
-            {% if o.incomplete %}<span class="tag warn-tag" title="Strona oferty się nie pobrała; są tylko dane z maila">niepełna</span>{% endif %}
+            {% if o.incomplete %}<span class="tag warn-tag" title="Skrypt nie znalazł wymagań ani obowiązków; najważniejsze informacje do skopiowania są w szczegółach oferty">niepełna</span>{% endif %}
             {% if o.mail_date %}<span class="tag">mail {{ o.mail_date[:10] }}</span>{% endif %}
             {% if o.applied %}<span class="tag ok-tag">aplikuję</span>{% endif %}
           </p>
@@ -95,16 +95,23 @@
             {% endif %}
             <div class="cv-picker" hidden></div>
           </div>
-          {% if o.requirements or o.responsibilities or o.technologies %}
-          <details>
-            <summary>Szczegóły oferty</summary>
+          <details class="offer-details"{% if o.incomplete %} data-incomplete="yes"{% endif %}>
+            <summary>{% if o.incomplete %}Najważniejsze informacje (oferta niepełna){% else %}Szczegóły oferty{% endif %}</summary>
             {% if o.technologies %}<p><strong>Technologie:</strong> {{ o.technologies | join(", ") }}</p>{% endif %}
             {% if o.requirements %}<p><strong>Wymagania</strong></p>
             <ul>{% for r in o.requirements %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
             {% if o.responsibilities %}<p><strong>Obowiązki</strong></p>
             <ul>{% for r in o.responsibilities %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+            {% if o.incomplete %}<p class="muted">Skrypt nie znalazł wymagań ani obowiązków.{% if o.description %} Poniżej treść strony oferty: skopiuj ją do narzędzia, w którym robisz CV.{% else %} Strona się nie pobrała, są tylko dane z maila.{% endif %}</p>{% endif %}
+            <div class="brief">
+              <div class="brief-head">
+                <strong>Do skopiowania</strong>
+                <button type="button" class="secondary small" data-copy-brief>Kopiuj</button>
+                <span class="muted copy-status" aria-live="polite"></span>
+              </div>
+              <textarea readonly rows="{{ 14 if o.incomplete else 8 }}" aria-label="Najważniejsze informacje o ofercie">{{ o.brief }}</textarea>
+            </div>
           </details>
-          {% endif %}
         </li>
         {% endfor %}
       </ul>
@@ -360,6 +367,23 @@
       }
       picker.hidden = false;
     }
+
+    // „Kopiuj”: najważniejsze informacje o ofercie do schowka (do narzędzia do CV).
+    document.querySelectorAll("[data-copy-brief]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const box = btn.closest(".brief");
+        const area = box.querySelector("textarea");
+        const status = box.querySelector(".copy-status");
+        try {
+          await navigator.clipboard.writeText(area.value);
+        } catch (e) {
+          area.select();
+          document.execCommand("copy");
+        }
+        status.textContent = "skopiowano";
+        setTimeout(() => { status.textContent = ""; }, 2000);
+      });
+    });
 
     document.getElementById("fetch-offers").addEventListener("click", () =>
       startJob("/api/offers/fetch"));
