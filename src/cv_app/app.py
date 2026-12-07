@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -49,6 +50,10 @@ class CVChoice(BaseModel):
 
 class AppliedChoice(BaseModel):
     applied: bool
+
+
+class ReadChoice(BaseModel):
+    read: bool
 
 
 EXIT_WATCHDOG_SECONDS = 5.0
@@ -121,6 +126,7 @@ def create_app(
     def offer_view(offer: Offer) -> dict[str, object]:
         data = offer.model_dump(mode="json")
         data["applied"] = offer.status == OfferStatus.APPLIED
+        data["read"] = offer.read_at is not None
         data["cv_found"] = bool(offer.cv_key) and any(
             (settings.cv_library_dir / f"{offer.cv_key}{ext}").is_file()
             for ext in (".pdf", ".json", ".md", ".txt")
@@ -198,6 +204,7 @@ def create_app(
                 "work_modes": work_modes,
                 "library": library_view(session),
                 "applied_count": sum(bool(o["applied"]) for o in groups["offers"]),
+                "unread_count": sum(not o["read"] for o in groups["offers"]),
                 **groups,
             },
         )
@@ -257,6 +264,20 @@ def create_app(
         session.add(offer)
         session.commit()
         return {"id": offer_id, "applied": choice.applied}
+
+    @app.post("/api/offers/{offer_id}/read")
+    def api_read(
+        offer_id: int, choice: ReadChoice, session: Annotated[Session, Depends(get_session)]
+    ) -> dict[str, object]:
+        """Oznacza ofertę jako przeczytaną albo cofa to (znów nieprzeczytana)."""
+        offer = get_offer(session, offer_id)
+        if choice.read and offer.read_at is None:
+            offer.read_at = datetime.now(UTC)
+        elif not choice.read:
+            offer.read_at = None
+        session.add(offer)
+        session.commit()
+        return {"id": offer_id, "read": offer.read_at is not None}
 
     @app.post("/api/cv-match")
     def api_cv_match() -> dict[str, object]:

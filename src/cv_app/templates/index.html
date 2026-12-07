@@ -48,14 +48,16 @@
         {% endfor %}
         <label class="chip"><input type="checkbox" id="applied-only"> tylko aplikuję
           <span class="muted">({{ applied_count }})</span></label>
+        <label class="chip"><input type="checkbox" id="unread-only"> tylko nieprzeczytane
+          <span class="muted">({{ unread_count }})</span></label>
         <span id="work-mode-count" class="muted" hidden></span>
       </div>
       <ul class="offers">
         {% for o in offers %}
-        <li class="offer{% if o.applied %} applied{% endif %}" data-offer-id="{{ o.id }}" data-work-modes="{{ o.work_modes | join(' ') }}" data-applied="{{ 'yes' if o.applied else 'no' }}">
+        <li class="offer{% if o.applied %} applied{% endif %}{% if o.read %} read{% endif %}" data-offer-id="{{ o.id }}" data-work-modes="{{ o.work_modes | join(' ') }}" data-applied="{{ 'yes' if o.applied else 'no' }}" data-read="{{ 'yes' if o.read else 'no' }}">
           <div class="offer-head">
             <div>
-              <h3>{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener">{{ o.title }}</a>{% else %}{{ o.title }}{% endif %}</h3>
+              <h3>{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener" data-offer-link data-offer-id="{{ o.id }}">{{ o.title }}</a>{% else %}{{ o.title }}{% endif %}</h3>
               <p class="meta">
                 {{ o.company or "firma nieznana" }}
                 {% if o.locations %} · {{ o.locations | join(", ") }}{% endif %}
@@ -69,6 +71,9 @@
               <button type="button" class="{{ 'primary' if not o.applied else 'secondary' }}" data-action="applied"
                       data-offer-id="{{ o.id }}" data-applied="{{ 'yes' if o.applied else 'no' }}"
                       title="Zaznacza, że aplikujesz na tę ofertę">{% if o.applied %}Cofnij „aplikuję”{% else %}Aplikuję{% endif %}</button>
+              <button type="button" class="secondary" data-action="read" data-offer-id="{{ o.id }}"
+                      data-read="{{ 'yes' if o.read else 'no' }}"
+                      title="{{ 'Oferta wróci do nieprzeczytanych' if o.read else 'Oznacza ofertę jako przeczytaną' }}">{% if o.read %}Oznacz jako nieprzeczytaną{% else %}Oznacz jako przeczytaną{% endif %}</button>
               <button type="button" class="secondary danger" data-action="delete" data-offer-id="{{ o.id }}"
                       data-title="{{ o.title }}" title="Usuwa ofertę z listy (nie wróci przy kolejnym pobraniu)">Usuń</button>
             </div>
@@ -82,6 +87,7 @@
             {% if o.incomplete %}<span class="tag warn-tag" title="Skrypt nie znalazł wymagań ani obowiązków; najważniejsze informacje do skopiowania są w szczegółach oferty">niepełna</span>{% endif %}
             {% if o.mail_date %}<span class="tag">mail {{ o.mail_date[:10] }}</span>{% endif %}
             {% if o.applied %}<span class="tag ok-tag">aplikuję</span>{% endif %}
+            {% if o.read %}<span class="tag read-tag">przeczytana</span>{% else %}<span class="tag new-tag">nowa</span>{% endif %}
           </p>
           <div class="cv-match">
             {% if o.cv_key %}
@@ -305,6 +311,41 @@
       }
     }
 
+    async function toggleRead(btn) {
+      btn.disabled = true;
+      try {
+        await postJson(`/api/offers/${btn.dataset.offerId}/read`,
+          { read: btn.dataset.read !== "yes" });
+        location.reload();
+      } catch (e) {
+        btn.disabled = false;
+        showError(e.message);
+      }
+    }
+
+    // Otwarcie oferty w portalu oznacza ją jako przeczytaną (bez przeładowania listy).
+    document.querySelectorAll("[data-offer-link]").forEach((link) => {
+      link.addEventListener("click", () => {
+        const li = link.closest(".offer");
+        if (li.dataset.read === "yes") return;
+        fetch(`/api/offers/${link.dataset.offerId}/read`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ read: true }),
+        }).then((r) => {
+          if (!r.ok) return;
+          li.dataset.read = "yes";
+          li.classList.add("read");
+          const btn = li.querySelector('[data-action="read"]');
+          btn.dataset.read = "yes";
+          btn.textContent = "Oznacz jako nieprzeczytaną";
+          btn.title = "Oferta wróci do nieprzeczytanych";
+          const tag = li.querySelector(".new-tag");
+          if (tag) { tag.className = "tag read-tag"; tag.textContent = "przeczytana"; }
+        }).catch(() => { /* zostaje nieprzeczytana */ });
+      });
+    });
+
     // „Zmień CV”: lista CV z biblioteki od najlepiej pasującego do oferty.
     async function changeCv(btn) {
       const picker = btn.closest(".offer").querySelector(".cv-picker");
@@ -394,6 +435,7 @@
         const id = btn.dataset.offerId;
         if (btn.dataset.action === "change-cv") changeCv(btn);
         if (btn.dataset.action === "applied") toggleApplied(btn);
+        if (btn.dataset.action === "read") toggleRead(btn);
         if (btn.dataset.action === "restore") startJob(`/api/offers/${id}/restore`);
         if (btn.dataset.action === "delete") deleteOffer(btn);
       });
@@ -403,25 +445,29 @@
     // (oferta może mieć kilka). Nic nie zaznaczone = wszystkie oferty.
     const modeBoxes = document.querySelectorAll('input[name="work-mode"]');
     const appliedOnly = document.getElementById("applied-only");
+    const unreadOnly = document.getElementById("unread-only");
     function applyWorkModeFilter() {
       const wanted = [...modeBoxes].filter((b) => b.checked).map((b) => b.value);
       const onlyApplied = appliedOnly && appliedOnly.checked;
+      const onlyUnread = unreadOnly && unreadOnly.checked;
       const items = document.querySelectorAll(".offers > .offer");
       let shown = 0;
       items.forEach((li) => {
         const modes = (li.dataset.workModes || "").split(" ").filter(Boolean);
         const visible = (!wanted.length || wanted.some((m) => modes.includes(m)))
-          && (!onlyApplied || li.dataset.applied === "yes");
+          && (!onlyApplied || li.dataset.applied === "yes")
+          && (!onlyUnread || li.dataset.read !== "yes");
         li.hidden = !visible;
         if (visible) shown += 1;
       });
       const count = document.getElementById("work-mode-count");
-      const filtered = wanted.length || onlyApplied;
+      const filtered = wanted.length || onlyApplied || onlyUnread;
       count.hidden = !filtered;
       count.textContent = `pokazane: ${shown} z ${items.length}`;
       document.getElementById("work-mode-empty").hidden = !filtered || shown > 0;
       localStorage.setItem("workModeFilter", JSON.stringify(wanted));
       localStorage.setItem("appliedOnly", onlyApplied ? "1" : "");
+      localStorage.setItem("unreadOnly", onlyUnread ? "1" : "");
     }
     try {
       const saved = JSON.parse(localStorage.getItem("workModeFilter") || "[]");
@@ -430,6 +476,10 @@
     if (appliedOnly) {
       appliedOnly.checked = localStorage.getItem("appliedOnly") === "1";
       appliedOnly.addEventListener("change", applyWorkModeFilter);
+    }
+    if (unreadOnly) {
+      unreadOnly.checked = localStorage.getItem("unreadOnly") === "1";
+      unreadOnly.addEventListener("change", applyWorkModeFilter);
     }
     modeBoxes.forEach((b) => b.addEventListener("change", applyWorkModeFilter));
     if (modeBoxes.length) applyWorkModeFilter();
