@@ -8,6 +8,9 @@ Kolejność:
 2. Ekstrakcja deterministyczna: dane JSON-LD ``JobPosting``, sekcje ``data-test``
    Pracuj.pl i nagłówki typu „Nasze wymagania” / „Your responsibilities” (także
    nagłówki No Fluff Jobs, JustJoin.it i theprotocol.it, np. „Wymagania obowiązkowe”).
+   Gdy brakuje wymagań albo obowiązków, odczyt tekstowy (``_sections_from_text``):
+   nagłówki pisane zwykłym akapitem („Kogo szukamy?”, „Do Twoich zadań należy:”)
+   rozpoznawane po słowach kluczowych, punkty z wielu list, linii „- ” / „·” albo akapitów.
 3. Gdy z HTML nie da się wyciągnąć wymagań ani obowiązków, ekstrakcja przez AI
    (:func:`cv_app.claude_client.run_claude`) z oczyszczonego tekstu strony.
 4. Gdy nic się nie uda, oferta zostaje z danymi z maila i flagą ``incomplete``.
