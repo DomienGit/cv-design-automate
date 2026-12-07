@@ -159,6 +159,41 @@ def test_delete_offer_hides_it(panel):
         assert session.get(Offer, offer_id).status == OfferStatus.HIDDEN  # dedup pamięta
 
 
+def test_mark_offer_read_and_unread(panel):
+    offer_id = _add_offer(panel, url="https://www.pracuj.pl/praca/x,oferta,9")
+    html = panel.get("/").text
+    assert 'data-read="no"' in html and "Oznacz jako przeczytaną" in html
+    assert "tylko nieprzeczytane" in html and "data-offer-link" in html
+    assert panel.get("/api/offers").json()["offers"][0]["read"] is False
+
+    r = panel.post(f"/api/offers/{offer_id}/read", json={"read": True})
+    assert r.status_code == 200 and r.json() == {"id": offer_id, "read": True}
+    with Session(panel.app.state.engine) as session:
+        first = session.get(Offer, offer_id).read_at
+    assert first is not None
+    panel.post(f"/api/offers/{offer_id}/read", json={"read": True})  # drugi raz bez zmian
+    with Session(panel.app.state.engine) as session:
+        assert session.get(Offer, offer_id).read_at == first
+    html = panel.get("/").text
+    assert 'data-read="yes"' in html and "Oznacz jako nieprzeczytaną" in html
+    assert "przeczytana</span>" in html
+
+    r = panel.post(f"/api/offers/{offer_id}/read", json={"read": False})
+    assert r.json() == {"id": offer_id, "read": False}
+    offer = panel.get("/api/offers").json()["offers"][0]
+    assert offer["read"] is False and offer["read_at"] is None
+    assert offer["status"] == "new"  # stan „przeczytana” nie rusza statusu oferty
+    assert panel.post("/api/offers/999/read", json={"read": True}).status_code == 404
+
+
+def test_read_does_not_change_applied(panel):
+    offer_id = _add_offer(panel, status=OfferStatus.APPLIED)
+    panel.post(f"/api/offers/{offer_id}/read", json={"read": True})
+    panel.post(f"/api/offers/{offer_id}/read", json={"read": False})
+    offer = panel.get("/api/offers").json()["offers"][0]
+    assert offer["applied"] and offer["status"] == "applied"
+
+
 def test_deleted_offer_does_not_come_back_on_fetch(panel):
     panel.post("/api/offers/fetch")
     data = panel.get("/api/offers").json()

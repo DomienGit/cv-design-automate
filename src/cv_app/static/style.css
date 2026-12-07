@@ -130,6 +130,11 @@ button.secondary.danger { color: var(--warn); border-color: var(--warn); }
 a.btn.small, button.primary.small { padding: .2rem .6rem; font-size: .85rem; }
 a.btn[hidden] { display: none; }
 .offer.applied { border-color: var(--ok); }
+.offer.read { opacity: .7; }
+.offer.read:hover { opacity: 1; }
+.offer:not(.read) h3 { font-weight: 700; }
+.new-tag { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.read-tag { color: var(--muted); }
 .library { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .4rem; }
 .library li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
 .offer-details[data-incomplete] summary { color: var(--warn); }

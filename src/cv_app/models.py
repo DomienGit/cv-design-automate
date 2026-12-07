@@ -67,6 +67,9 @@ class Offer(SQLModel, table=True):
     fetched_at: datetime | None = None  # kiedy pobrano i odczytano stronę oferty
     filter_reason: str | None = None  # dlaczego filtr przyjął albo odrzucił ofertę
     status: OfferStatus = Field(default=OfferStatus.NEW, index=True)
+    # Kiedy Dominik oznaczył ofertę jako przeczytaną (przycisk albo kliknięcie w link);
+    # None = nieprzeczytana. Niezależne od statusu, więc „aplikuję” zostaje bez zmian.
+    read_at: datetime | None = None
     created_at: datetime = Field(default_factory=_now)
 
     # CV z biblioteki przypisane do oferty: klucz (np. "DevOps/cv-aws") i wynik
