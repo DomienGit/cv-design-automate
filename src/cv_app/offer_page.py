@@ -243,7 +243,7 @@ def _dedupe(items: list[str]) -> list[str]:
     seen: set[str] = set()
     out = []
     for item in items:
-        item = item.strip(" •-–;")
+        item = item.strip(" •·-–;")
         key = item.lower()
         if item and key not in seen and len(item) <= 400:
             seen.add(key)
@@ -358,10 +358,10 @@ _DIGEST_NOISE_LINES = {
 }  # fmt: skip
 
 
-def _digest_root(html: str) -> Tag | BeautifulSoup:
+def _digest_root(html: str, *, prefer_ld: bool = True) -> Tag | BeautifulSoup:
     """Fragment strony z treścią oferty: opis z JSON-LD albo ``<main>`` / ``<article>``."""
     soup = BeautifulSoup(html, "html.parser")
-    ld = _from_json_ld(soup)
+    ld = _from_json_ld(soup) if prefer_ld else {}
     description = ld.get("description") if ld else None
     if isinstance(description, str) and len(description) >= 200:
         return BeautifulSoup(description, "html.parser")
@@ -380,14 +380,8 @@ def _digest_root(html: str) -> Tag | BeautifulSoup:
     return soup.find("main") or soup.find("article") or soup.body or soup
 
 
-def page_digest(html: str, max_chars: int = MAX_DIGEST_CHARS) -> str:
-    """Najważniejsza treść strony oferty jako czytelny tekst (bez AI).
-
-    Nagłówki dostają „## ”, punkty list „- ”, akapity są w osobnych liniach. Pomija
-    skrypty, menu, stopkę, banery cookies i przyciski. Tekst jest przycinany do
-    ``max_chars`` na granicy linii.
-    """
-    root = _digest_root(html)
+def _digest_lines(root: Tag | BeautifulSoup) -> list[str]:
+    """Treść fragmentu jako linie: „## ” nagłówki, „- ” punkty, akapity osobno."""
     for br in root.find_all("br"):
         br.replace_with("\n")
     # Od najgłębszych: punkt listy i nagłówek to jedna linia, nawet z pogrubieniami.
@@ -419,6 +413,17 @@ def page_digest(html: str, max_chars: int = MAX_DIGEST_CHARS) -> str:
             continue
         lines.append(line)
 
+    return lines
+
+
+def page_digest(html: str, max_chars: int = MAX_DIGEST_CHARS) -> str:
+    """Najważniejsza treść strony oferty jako czytelny tekst (bez AI).
+
+    Nagłówki dostają „## ”, punkty list „- ”, akapity są w osobnych liniach. Pomija
+    skrypty, menu, stopkę, banery cookies i przyciski. Tekst jest przycinany do
+    ``max_chars`` na granicy linii.
+    """
+    lines = _digest_lines(_digest_root(html))
     out: list[str] = []
     size = 0
     for line in lines:
@@ -428,6 +433,161 @@ def page_digest(html: str, max_chars: int = MAX_DIGEST_CHARS) -> str:
         out.append(line)
         size += len(line) + 1
     return "\n".join(out).strip()
+
+
+# --- sekcje z tekstu (nagłówki pisane akapitem) ----------------------------------------
+#
+# Wiele ofert (zwłaszcza JustJoin.it) ma nagłówki sekcji jako zwykły akapit, np.
+# „Kogo szukamy?”, „Do Twoich zadań będzie należało:”, „Realizację projektu ułatwi Ci”,
+# a punkty jako osobne listy, akapity albo linie z „- ”. Dlatego drugi, tekstowy
+# odczyt: treść w liniach (jak w :func:`page_digest`) i nagłówki po słowach kluczowych.
+
+_HEADING_STOP = (
+    "oferujemy", "we offer", "benefit", "expect from us", "co zyskasz", "co zyskujesz",
+    "zapewniamy", "mamy dla ciebie", "pracodawca oferuje", "what's in it for you",
+    "perks", "dlaczego", "why ", "why?", "o nas", "about us", "kim jesteśmy",
+    "o firmie", "about the company", "o kliencie", "rekrutac", "recruitment",
+    "lokalizacja", "location", "miejsce pracy", "wynagrodzenie", "salary",
+    "model współpracy", "jak pracujemy", "zadbamy", "terms", "work setup", "hiring",
+    "proces rekrut", "etapy", "next steps", "languages", "języki", "similar offers",
+)  # fmt: skip
+_HEADING_NICE = (
+    "mile widziane", "nice to have", "nice-to-have", "nice to haves", "an advantage",
+    "atutem", "dodatkowym atutem", "plusem", "is a plus", "be a plus", "bonus",
+)  # fmt: skip
+_HEADING_TECH = (
+    "technologie", "technologies", "tech stack", "stack technolog", "our stack",
+    "required skills", "wymagane umiejętności",  # JustJoin.it: „Python Junior” itd.
+)  # fmt: skip
+_SKILL_LEVEL = re.compile(
+    r"\s+(junior|regular|mid|advanced|senior|master|expert|nice to have)$", re.I
+)
+# Słowa, które wystarczą nawet bez „:” / „?” na końcu linii.
+_HEADING_REQ_STRONG = (
+    "wymaga", "wymagan", "obowiązkowe", "oczekuj", "kogo szukamy", "potrzebne", "potrzebujesz",
+    "ułatwi ci", "twój profil", "profil kandydata", "o tobie", "jeśli posiadasz",
+    "requir", "qualification", "must have", "must-have", "your profile", "who you are",
+    "about you", "looking for", "look for", "expertise", "sets you apart", "successful",
+    "have a match", "ideal candidate", "you bring", "what we expect", "dla nas ważne",
+)  # fmt: skip
+_BULLET = re.compile(r"^[-·•●▪◦*–—]\s+")
+_HEADING_RESP = (
+    "obowiązki", "obowiązków", "obowiązkami", "zadania", "zadań", "czym będziesz",
+    "co będziesz", "będziesz odpowiedzialn",
+    "odpowiedzialna za", "odpowiedzialny za", "zakres", "twoja rola", "na czym polega",
+    "responsibilit", "what you will do", "what you'll do", "what you will be doing",
+    "your role", "your tasks", "tasks", "day to day", "day-to-day", "you will", "your job",
+    "scope", "achieve", "make an impact", "your mission", "role will focus", "wkład",
+)  # fmt: skip
+# Słabsze: tylko w linii zakończonej „:” / „?” albo w nagłówku HTML.
+_HEADING_REQ_WEAK = (
+    "umiejętnoś", "kwalifikac", "jeśli", "jeżeli", "skills", "experience", "you have",
+    "you should", "you need", "personality", "kompetencje",
+)  # fmt: skip
+_MAX_HEADING_LEN = 90
+_MAX_TITLE_WORDS = 3  # krótki tytuł bez słów kluczowych („Automation”) = podgrupa sekcji
+
+
+def _classify_heading(line: str) -> tuple[str | None, bool]:
+    """Linia → (sekcja albo „other”, czy to pewny nagłówek); (None, False) = treść."""
+    is_html_heading = line.startswith("## ")
+    label = line[3:] if is_html_heading else line
+    label = re.sub(r"^[^\w(]+|[^\w)?:]+$", "", label).strip()
+    low = label.lower()
+    if not low or len(low) > _MAX_HEADING_LEN or line.startswith("- "):
+        return None, False
+    punctuated = low.endswith((":", "?"))
+    marked = is_html_heading or punctuated
+    if low.endswith(".") and not is_html_heading:
+        return None, False
+
+    def has(words: tuple[str, ...]) -> bool:
+        return any(re.search(r"(?<!\w)" + re.escape(w), low) for w in words)
+
+    if has(_HEADING_STOP):
+        return ("other", True) if marked or len(low) <= 40 else (None, False)
+    if has(_HEADING_NICE):
+        return "nice", True
+    if has(_HEADING_TECH) and (marked or low in _HEADING_TECH):
+        return "technologies", True
+    if has(_HEADING_REQ_STRONG):
+        return "requirements", True
+    if has(_HEADING_RESP):
+        return "responsibilities", True
+    if marked and has(_HEADING_REQ_WEAK):
+        return "requirements", False
+    if marked:
+        return "other", False
+    if len(low) <= 50 and label[:1].isupper() and len(low.split()) > _MAX_TITLE_WORDS:
+        return "title", False  # nieznany tytuł sekcji, np. „Tak o Ciebie zadbamy”
+    return None, False
+
+
+def _sections_from_lines(lines: list[str]) -> dict[str, list[str]]:
+    """Sekcje z linii tekstu: punkty („- ”) pod nagłówkiem, a gdy ich nie ma, akapity."""
+    found: dict[str, list[str]] = {}
+    key: str | None = None
+    bullets: list[str] = []
+    paragraphs: list[str] = []
+
+    def close() -> None:
+        if key in (None, "other"):
+            return
+        items = bullets or [p for p in paragraphs if len(p) <= 400][:10]
+        if key == "nice":
+            found.setdefault("requirements", []).extend(f"{i} (mile widziane)" for i in items)
+        elif key == "technologies":
+            # Z akapitów tylko wyliczenia („Python, Docker”), nie pojedyncze dopiski.
+            for item in bullets or [p for p in paragraphs if "," in p]:
+                found.setdefault(key, []).extend(
+                    _SKILL_LEVEL.sub("", t.strip())
+                    for t in re.split(r",|;|\s\|\s", item)
+                    if t.strip()
+                )
+        else:
+            found.setdefault(key, []).extend(items)
+
+    for line in lines:
+        if not line:
+            continue
+        line = _BULLET.sub("- ", line)  # „· punkt”, „• punkt” z akapitów = punkty listy
+        kind, sure = _classify_heading(line)
+        if kind == "title":
+            # Nieznany tytuł zamyka sekcję, w której są już punkty; inaczej to zwykła linia.
+            if key in (None, "other") or not bullets:
+                paragraphs.append(line)
+                continue
+            kind = "other"
+        if kind is not None:
+            # Dopisek w środku sekcji („W zależności od doświadczenia:”) nie zamyka jej,
+            # dopóki nie ma w niej żadnych punktów.
+            if not sure and key not in (None, "other") and not bullets and not paragraphs:
+                continue
+            close()
+            key, bullets, paragraphs = kind, [], []
+            continue
+        if line.startswith("- "):
+            bullets.append(line[2:].strip())
+        elif not line.startswith("## "):
+            paragraphs.append(line)
+    close()
+    return found
+
+
+def _sections_from_text(html: str, ld: dict) -> dict[str, list[str]]:
+    """Sekcje z opisu JSON-LD, a gdy tam nic nie ma, z treści strony."""
+    found: dict[str, list[str]] = {}
+    roots = []
+    description = ld.get("description") if ld else None
+    if isinstance(description, str) and description.strip():
+        roots.append(lambda: BeautifulSoup(description, "html.parser"))
+    roots.append(lambda: _digest_root(html, prefer_ld=False))
+    for make_root in roots:
+        for key, items in _sections_from_lines(_digest_lines(make_root())).items():
+            found.setdefault(key, items)
+        if found.get("requirements") or found.get("responsibilities"):
+            break
+    return found
 
 
 def extract_from_html(html: str) -> OfferDetails:
@@ -444,12 +604,22 @@ def extract_from_html(html: str) -> OfferDetails:
         ).items():
             sections.setdefault(key, items)
     if ld:
-        sections.setdefault("responsibilities", _html_list(ld.get("responsibilities")))
-        sections.setdefault(
-            "requirements",
-            _html_list(ld.get("qualifications")) or _html_list(ld.get("experienceRequirements")),
-        )
-        sections.setdefault("technologies", _html_list(ld.get("skills")))
+        for key, value in (
+            ("responsibilities", _html_list(ld.get("responsibilities"))),
+            (
+                "requirements",
+                _html_list(ld.get("qualifications"))
+                or _html_list(ld.get("experienceRequirements")),
+            ),
+            ("technologies", _html_list(ld.get("skills"))),
+        ):
+            if value:
+                sections.setdefault(key, value)
+    if not (sections.get("requirements") and sections.get("responsibilities")):
+        # Nagłówki jako zwykłe akapity („Kogo szukamy?”), punkty bez wspólnej listy.
+        for key, items in _sections_from_text(html, ld).items():
+            if not sections.get(key):
+                sections[key] = items
 
     title_node = soup.select_one('[data-test="text-positionName"]') or soup.find("h1")
     company_node = soup.select_one('[data-test="text-employerName"]')

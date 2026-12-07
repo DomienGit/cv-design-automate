@@ -16,7 +16,7 @@ from cv_app.jobs import JobRunner
 from cv_app.models import Offer
 from cv_app.offer_brief import offer_brief
 from cv_app.offer_page import OfferPageService, PageCache, RateLimiter, page_digest
-from cv_app.pipeline import backfill_descriptions
+from cv_app.pipeline import backfill_incomplete
 
 FIXTURES = Path(__file__).parent / "fixtures" / "offers"
 
@@ -67,7 +67,7 @@ def test_digest_keeps_offer_content_and_drops_noise():
     assert "Przykładowa Firma" in lines  # spany w jednym bloku = jedna linia
     assert "Szukamy osoby do wsparcia zespołu infrastruktury." in lines
     assert "## O projekcie" in lines and "Migrujemy serwery do chmury AWS." in lines
-    assert "Co będziesz robić" in lines
+    assert "Codzienna praca" in lines
     assert "Dbać o stacje robocze i sieć." in lines and "Pomagać użytkownikom." in lines
     assert "- Umowę o pracę" in lines and "- Pakiet medyczny" in lines
     for noise in ("cookies", "Akceptuję", "Zaloguj", "Podobne oferty", "©", "Aplikuj", "__STATE__"):
@@ -130,18 +130,23 @@ def test_complete_offer_has_no_page_text(session, settings):
     assert not offer.incomplete and offer.description is None
 
 
-def test_backfill_descriptions_from_cache(session, settings):
+def test_backfill_incomplete_from_cache(session, settings):
     old = make_offer(session, "4", incomplete=True)
+    fixable = make_offer(session, "6", incomplete=True)
     done = make_offer(session, "5", incomplete=False)
     cache = PageCache(settings)
     cache.put("pracuj", "4", page("noisy_offer.html"))
     cache.put("pracuj", "5", page("noisy_offer.html"))
+    cache.put("pracuj", "6", page("paragraph_headings_offer.html"))
     logs: list[str] = []
-    assert backfill_descriptions(settings, session, logs.append) == 1
-    session.refresh(old)
-    session.refresh(done)
-    assert "Migrujemy serwery" in old.description and done.description is None
-    assert logs and backfill_descriptions(settings, session, logs.append) == 0
+    assert backfill_incomplete(settings, session, logs.append) == 2
+    for offer in (old, fixable, done):
+        session.refresh(offer)
+    assert old.incomplete and "Migrujemy serwery" in old.description
+    assert not fixable.incomplete and fixable.description is None
+    assert "Utrzymanie serwerów," in fixable.responsibilities
+    assert done.description is None
+    assert len(logs) == 2 and backfill_incomplete(settings, session, logs.append) == 0
 
 
 # --- tekst do skopiowania i panel -----------------------------------------------------
@@ -203,3 +208,64 @@ def test_panel_shows_copyable_brief(settings):
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
         assert r.text.startswith("Stanowisko: Specjalista IT\nFirma: Firma <X>")
         assert client.get("/api/offers/999/brief").status_code == 404
+
+
+# --- sekcje z nagłówków pisanych akapitem ------------------------------------------------
+
+
+def test_sections_from_paragraph_headings():
+    from cv_app.offer_page import extract_from_html
+
+    details = extract_from_html(page("paragraph_headings_offer.html"))
+    assert details.requirements == [
+        "Znajomość systemu Linux,",
+        "Podstawy Dockera,",
+        "Angielski na poziomie B1.",
+        "Ansible (mile widziane)",
+    ]
+    assert details.responsibilities == ["Utrzymanie serwerów,", "Tworzenie dokumentacji."]
+    assert details.has_content
+    assert all("Umowę" not in item for item in details.requirements)
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        (
+            # Punkty jako „- ” w tekście, nagłówek bez dwukropka, sekcja benefitów na końcu.
+            ["Zakres", "- Administracja Linux.", "- Monitoring.", "Oferujemy:", "- Karta"],
+            {"responsibilities": ["Administracja Linux.", "Monitoring."]},
+        ),
+        (
+            # Nagłówek angielski, punkty „·”, wymagania bez listy (same akapity).
+            [
+                "Key Responsibilities:",
+                "· Resolve incidents",
+                "What sets you apart:",
+                "Experience with Linux",
+                "Why join us?",
+                "Great team",
+            ],
+            {"responsibilities": ["Resolve incidents"], "requirements": ["Experience with Linux"]},
+        ),
+        (
+            # Nieznany tytuł zamyka sekcję z punktami („Tak o Ciebie zadbamy” = benefity).
+            ["## Twoje zadania", "- Wsparcie", "Pakiet socjalny dla Ciebie", "- Karta"],
+            {"responsibilities": ["Wsparcie"]},
+        ),
+        (
+            # „Obowiązkowe” (No Fluff Jobs) to wymagania, nie obowiązki.
+            ["## Obowiązkowe", "- Python", "## Required skills", "- Docker Junior"],
+            {"requirements": ["Python"], "technologies": ["Docker"]},
+        ),
+        (
+            # Opis firmy i akapity bez nagłówków nie są żadną sekcją.
+            ["Jesteśmy firmą.", "Szukamy osoby do zespołu.", "Benefity:", "- Karta"],
+            {},
+        ),
+    ],
+)
+def test_sections_from_lines(lines, expected):
+    from cv_app.offer_page import _sections_from_lines
+
+    assert _sections_from_lines(lines) == expected

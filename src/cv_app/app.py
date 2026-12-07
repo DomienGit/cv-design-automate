@@ -25,7 +25,7 @@ from cv_app.pipeline import (
     Log,
     PipelineError,
     assign_cvs,
-    backfill_descriptions,
+    backfill_incomplete,
     backfill_work_modes,
     cv_pdf,
     fetch_offers,
@@ -68,7 +68,7 @@ def create_app(settings: Settings | None = None, *, jobs: JobRunner | None = Non
         try:
             with Session(engine) as session:
                 backfill_work_modes(settings, session, lambda msg: logger.info(msg))
-                backfill_descriptions(settings, session, lambda msg: logger.info(msg))
+                backfill_incomplete(settings, session, lambda msg: logger.info(msg))
         except Exception:  # panel działa dalej; tryb uzupełni się przy pobieraniu ofert
             logger.exception("Nie udało się uzupełnić trybu pracy z zapisanych stron")
 
