@@ -131,6 +131,9 @@ web_page_cv itd.) zostają w profilu jako notatki dla niego. Kod używa z nich t
   i form prawnych), pierwsza zapisana wygrywa.
 - Pobieranie stron ofert: wolno (1 strona / 2 s), z cache; gdy się nie uda, oferta
   z danymi z maila i flagą `incomplete`.
+- Oferta niepełna (brak wymagań i obowiązków): `page_digest` w `offer_page.py` zapisuje
+  do `Offer.description` oczyszczoną treść strony (bez AI); panel pokazuje przy każdej
+  ofercie tekst „Do skopiowania” (`offer_brief.py`, też `GET /api/offers/<id>/brief`).
 - Maile zawierają oferty z wyszukiwań ustawionych przez Dominika w portalach, więc są
   już przefiltrowane. Bierzemy tylko nowe oferty z tych wyszukiwań; sekcje polecanych
   ofert (np. theprotocol „Inne oferty wybrane dla Ciebie”, linki z `sug=`) pomijamy.

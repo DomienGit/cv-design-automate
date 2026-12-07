@@ -132,3 +132,11 @@ a.btn[hidden] { display: none; }
 .offer.applied { border-color: var(--ok); }
 .library { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .4rem; }
 .library li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+.offer-details[data-incomplete] summary { color: var(--warn); }
+.brief { margin-top: .5rem; }
+.brief-head { display: flex; align-items: center; gap: .5rem; margin-bottom: .3rem; }
+.brief textarea {
+  width: 100%; box-sizing: border-box; resize: vertical;
+  font: .8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: .5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}

@@ -11,6 +11,9 @@ Kolejność:
 3. Gdy z HTML nie da się wyciągnąć wymagań ani obowiązków, ekstrakcja przez AI
    (:func:`cv_app.claude_client.run_claude`) z oczyszczonego tekstu strony.
 4. Gdy nic się nie uda, oferta zostaje z danymi z maila i flagą ``incomplete``.
+   Jeśli strona się pobrała, a wymagań i obowiązków brak, do ``Offer.description``
+   trafia oczyszczona treść strony (:func:`page_digest`, bez AI), żeby w panelu dało
+   się skopiować najważniejsze informacje do zewnętrznego narzędzia.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ USER_AGENT = (
 )
 MAX_TEXT_FOR_AI = 15_000  # znaków tekstu strony w prompcie ekstrakcji
 MAX_ITEMS = 25
+MAX_DIGEST_CHARS = 6_000  # znaków treści strony zapisywanej przy niepełnej ofercie
 
 
 class FetchError(Exception):
@@ -340,6 +344,92 @@ def visible_text(html: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+_DIGEST_DROP_TAGS = (
+    "script", "style", "noscript", "svg", "header", "footer", "nav", "aside",
+    "form", "button", "iframe", "template", "select", "input",
+)  # fmt: skip
+_DIGEST_NOISE_ATTR = re.compile(r"cookie|consent|gdpr|newsletter|breadcrumb", re.I)
+_BLOCK_TAGS = ("p", "div", "section", "article", "td", "dd", "dt")
+# Pojedyncze linie interfejsu portali, które nic nie mówią o ofercie.
+_DIGEST_NOISE_LINES = {
+    "aplikuj", "aplikuj teraz", "zapisz", "zapisz ofertę", "udostępnij", "pokaż więcej",
+    "zobacz więcej", "rozwiń", "zwiń", "apply", "apply now", "save", "share",
+    "show more", "see more", "more", "więcej",
+}  # fmt: skip
+
+
+def _digest_root(html: str) -> Tag | BeautifulSoup:
+    """Fragment strony z treścią oferty: opis z JSON-LD albo ``<main>`` / ``<article>``."""
+    soup = BeautifulSoup(html, "html.parser")
+    ld = _from_json_ld(soup)
+    description = ld.get("description") if ld else None
+    if isinstance(description, str) and len(description) >= 200:
+        return BeautifulSoup(description, "html.parser")
+    for tag in soup(list(_DIGEST_DROP_TAGS)):
+        tag.decompose()
+    noisy = [
+        tag
+        for tag in soup.find_all(True)
+        if _DIGEST_NOISE_ATTR.search(
+            " ".join([str(tag.get("id") or ""), *(tag.get("class") or [])])
+        )
+    ]
+    for tag in noisy:
+        if not getattr(tag, "decomposed", False):
+            tag.decompose()
+    return soup.find("main") or soup.find("article") or soup.body or soup
+
+
+def page_digest(html: str, max_chars: int = MAX_DIGEST_CHARS) -> str:
+    """Najważniejsza treść strony oferty jako czytelny tekst (bez AI).
+
+    Nagłówki dostają „## ”, punkty list „- ”, akapity są w osobnych liniach. Pomija
+    skrypty, menu, stopkę, banery cookies i przyciski. Tekst jest przycinany do
+    ``max_chars`` na granicy linii.
+    """
+    root = _digest_root(html)
+    for br in root.find_all("br"):
+        br.replace_with("\n")
+    # Od najgłębszych: punkt listy i nagłówek to jedna linia, nawet z pogrubieniami.
+    for li in reversed(root.find_all("li")):
+        text = _text(li)
+        li.clear()
+        li.append(f"\n- {text}\n" if text else "")
+    for h in root.find_all(["h1", "h2", "h3", "h4", "h5", "h6"]):
+        text = _text(h)
+        h.clear()
+        h.append(f"\n\n## {text}\n" if text else "")
+    for tag in reversed(root.find_all(list(_BLOCK_TAGS))):
+        if tag.find(["li", "h1", "h2", "h3", "h4", "h5", "h6", *_BLOCK_TAGS]):
+            continue  # blok z innymi blokami w środku: zostaje podzielony na linie
+        text = "\n".join(" ".join(part.split()) for part in tag.get_text("").split("\n"))
+        tag.clear()
+        tag.append(f"\n{text}\n" if text else "")
+
+    lines: list[str] = []
+    for raw in root.get_text("").splitlines():
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        if line.lower().strip(" :»") in _DIGEST_NOISE_LINES or line in ("-", "##"):
+            continue
+        if line.startswith("## ") and lines and lines[-1]:
+            lines.append("")
+        if lines and line == lines[-1]:
+            continue
+        lines.append(line)
+
+    out: list[str] = []
+    size = 0
+    for line in lines:
+        if size + len(line) + 1 > max_chars:
+            out.append("[…]")
+            break
+        out.append(line)
+        size += len(line) + 1
+    return "\n".join(out).strip()
+
+
 def extract_from_html(html: str) -> OfferDetails:
     """Ekstrakcja bez AI. Zwraca to, co udało się znaleźć (może być puste)."""
     soup = BeautifulSoup(html, "html.parser")
@@ -484,8 +574,8 @@ class OfferPageService:
         self.cache.put(offer.source, offer.external_id, html)
         return html
 
-    def details(self, offer: Offer) -> OfferDetails:
-        html = self.get_html(offer)
+    def details(self, offer: Offer, html: str | None = None) -> OfferDetails:
+        html = self.get_html(offer) if html is None else html
         details = extract_from_html(html)
         if not details.has_content and self.use_ai:
             timeout = self.settings.offer_ai_timeout
@@ -508,13 +598,19 @@ class OfferPageService:
 
     def enrich(self, offer: Offer) -> Offer:
         """Uzupełnia jedną ofertę; błąd → ``incomplete`` z danymi z maila."""
+        html: str | None = None
         try:
-            details = self.details(offer)
+            html = self.get_html(offer)
+            details = self.details(offer, html)
         except (FetchError, ClaudeError) as exc:
             offer.incomplete = True
+            if html is not None and not offer.description:
+                offer.description = page_digest(html) or None
             raise FetchError(str(exc)) from exc
         apply_details(offer, details)
         offer.incomplete = not details.has_content
+        # Niepełna oferta: zapisujemy oczyszczoną treść strony do skopiowania z panelu.
+        offer.description = (page_digest(html) or None) if offer.incomplete else None
         offer.fetched_at = datetime.now(UTC)
         return offer
 

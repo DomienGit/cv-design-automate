@@ -79,8 +79,9 @@ def fetch_offers(
             if error:
                 log(f"    błąd: {error} (zostają dane z maila)")
             elif offer.incomplete:
-                log("    niepełna: strona bez wymagań i obowiązków")
+                log("    niepełna: strona bez wymagań i obowiązków (treść strony do skopiowania)")
         backfill_work_modes(settings, session, log)
+        backfill_descriptions(settings, session, log)
     if result.added:
         assign_cvs(settings, engine, log)
     return result
@@ -111,6 +112,34 @@ def backfill_work_modes(settings: Settings, session: Session, log: Log = print) 
     if updated:
         session.commit()
         log(f"Tryb pracy uzupełniony z zapisanych stron: {updated} ofert")
+    return updated
+
+
+def backfill_descriptions(settings: Settings, session: Session, log: Log = print) -> int:
+    """Niepełne oferty bez zapisanej treści strony: odczyt z zapisanych stron (bez sieci).
+
+    Oferty oznaczone jako niepełne przed dodaniem ``Offer.description`` dostają
+    oczyszczoną treść strony, żeby w panelu dało się ją skopiować. Zwraca ich liczbę.
+    """
+    from cv_app.offer_page import PageCache, page_digest
+
+    cache = PageCache(settings)
+    updated = 0
+    query = select(Offer).where(Offer.incomplete == True)  # noqa: E712
+    for offer in session.exec(query).all():
+        if offer.description:
+            continue
+        path = cache.path(offer.source, offer.external_id)
+        if not path.is_file():
+            continue
+        digest = page_digest(path.read_text(encoding="utf-8", errors="replace"))
+        if digest:
+            offer.description = digest
+            session.add(offer)
+            updated += 1
+    if updated:
+        session.commit()
+        log(f"Treść stron niepełnych ofert odczytana z zapisanych stron: {updated} ofert")
     return updated
 
 
