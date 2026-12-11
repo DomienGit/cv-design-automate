@@ -7,6 +7,70 @@
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
 </head>
 <body>
+{% macro offer_item(o) %}
+        <li class="offer{% if o.applied %} applied{% endif %}{% if o.read %} read{% endif %}" data-offer-id="{{ o.id }}" data-work-modes="{{ o.work_modes | join(' ') }}" data-applied="{{ 'yes' if o.applied else 'no' }}" data-read="{{ 'yes' if o.read else 'no' }}">
+          <div class="offer-head">
+            <div>
+              <h3>{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener" data-offer-link data-offer-id="{{ o.id }}">{{ o.title }}</a>{% else %}{{ o.title }}{% endif %}</h3>
+              <p class="meta">
+                {{ o.company or "firma nieznana" }}
+                {% if o.locations %} · {{ o.locations | join(", ") }}{% endif %}
+                {% if o.salary %} · {{ o.salary }}{% endif %}
+              </p>
+            </div>
+            <div class="offer-actions">
+              {% if o.cv_key and o.cv_found %}<a class="btn" href="/offers/{{ o.id }}/cv.pdf" target="_blank">Otwórz CV</a>{% endif %}
+              <button type="button" class="{{ 'primary' if not o.applied else 'secondary' }}" data-action="applied"
+                      data-offer-id="{{ o.id }}" data-applied="{{ 'yes' if o.applied else 'no' }}"
+                      title="{{ 'Oferta wróci do zakładki Oferty' if o.applied else 'Przenosi ofertę do zakładki Zaaplikowane' }}">{% if o.applied %}Cofnij „aplikuję”{% else %}Aplikuję{% endif %}</button>
+              <button type="button" class="secondary" data-action="read" data-offer-id="{{ o.id }}"
+                      data-read="{{ 'yes' if o.read else 'no' }}"
+                      title="{{ 'Oferta wróci do nieprzeczytanych' if o.read else 'Oznacza ofertę jako przeczytaną' }}">{% if o.read %}Oznacz jako nieprzeczytaną{% else %}Oznacz jako przeczytaną{% endif %}</button>
+              <button type="button" class="secondary danger" data-action="delete" data-offer-id="{{ o.id }}"
+                      data-title="{{ o.title }}" title="Usuwa ofertę z listy (nie wróci przy kolejnym pobraniu)">Usuń</button>
+            </div>
+          </div>
+          <p class="tags">
+            <span class="tag">#{{ o.id }}</span>
+            <span class="tag source-tag" title="Portal, z którego przyszła oferta">{{ o.source_label }}</span>
+            {% if o.category %}<span class="tag">{{ o.category }}</span>{% endif %}
+            {% for label in o.work_mode_labels %}<span class="tag mode-tag" title="Tryb pracy">{{ label }}</span>{% endfor %}
+            {% if o.language %}<span class="tag">{{ o.language | upper }}</span>{% endif %}
+            {% if o.incomplete %}<span class="tag warn-tag" title="Skrypt nie znalazł wymagań ani obowiązków; najważniejsze informacje do skopiowania są w szczegółach oferty">niepełna</span>{% endif %}
+            {% if o.mail_date %}<span class="tag">mail {{ o.mail_date[:10] }}</span>{% endif %}
+            {% if o.applied %}<span class="tag ok-tag">aplikuję</span>{% endif %}
+            {% if o.read %}<span class="tag read-tag">przeczytana</span>{% else %}<span class="tag new-tag">nowa</span>{% endif %}
+          </p>
+          <div class="cv-match">
+            {% if o.cv_key %}
+            <strong>CV:</strong> {{ o.cv_key }}{% if o.cv_score is not none %} ({{ o.cv_score }}%){% endif %}
+            <span class="muted">· {{ "wybrane ręcznie" if o.cv_manual else "dobrane przez skrypt" }}</span>
+            {% if not o.cv_found %}<span class="warn">plik zniknął z biblioteki</span>{% endif %}
+            {% elif o.cv_manual %}
+            <strong>CV:</strong> <span class="muted">bez CV (wybrane ręcznie)</span>
+            {% else %}
+            <strong>CV:</strong> <span class="muted">jeszcze nie dobrane (kliknij „Dobierz CV”)</span>
+            {% endif %}
+          </div>
+          <details class="offer-details"{% if o.incomplete %} data-incomplete="yes"{% endif %}>
+            <summary>{% if o.incomplete %}Najważniejsze informacje (oferta niepełna){% else %}Szczegóły oferty{% endif %}</summary>
+            {% if o.technologies %}<p><strong>Technologie:</strong> {{ o.technologies | join(", ") }}</p>{% endif %}
+            {% if o.requirements %}<p><strong>Wymagania</strong></p>
+            <ul>{% for r in o.requirements %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+            {% if o.responsibilities %}<p><strong>Obowiązki</strong></p>
+            <ul>{% for r in o.responsibilities %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+            {% if o.incomplete %}<p class="muted">Skrypt nie znalazł wymagań ani obowiązków.{% if o.description %} Poniżej treść strony oferty: skopiuj ją do narzędzia, w którym robisz CV.{% else %} Strona się nie pobrała, są tylko dane z maila.{% endif %}</p>{% endif %}
+            <div class="brief">
+              <div class="brief-head">
+                <strong>Do skopiowania</strong>
+                <button type="button" class="secondary small" data-copy-brief>Kopiuj</button>
+                <span class="muted copy-status" aria-live="polite"></span>
+              </div>
+              <textarea readonly rows="{{ 14 if o.incomplete else 8 }}" aria-label="Najważniejsze informacje o ofercie">{{ o.brief }}</textarea>
+            </div>
+          </details>
+        </li>
+{% endmacro %}
   <header class="top">
     <h1>Panel CV</h1>
     <span class="version">v{{ version }}</span>
@@ -14,6 +78,8 @@
 
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="offers">Oferty</button>
+    <button role="tab" aria-selected="false" data-tab="applied">Zaaplikowane
+      <span class="tab-count">({{ applied | length }})</span></button>
     <button role="tab" aria-selected="false" data-tab="cvs">Gotowe CV</button>
     <button role="tab" aria-selected="false" data-tab="settings">Ustawienia</button>
   </nav>
@@ -46,79 +112,13 @@
         <label class="chip"><input type="checkbox" name="work-mode" value="{{ m.code }}"> {{ m.label }}
           <span class="muted">({{ m.count }})</span></label>
         {% endfor %}
-        <label class="chip"><input type="checkbox" id="applied-only"> tylko aplikuję
-          <span class="muted">({{ applied_count }})</span></label>
         <label class="chip"><input type="checkbox" id="unread-only"> tylko nieprzeczytane
           <span class="muted">({{ unread_count }})</span></label>
         <span id="work-mode-count" class="muted" hidden></span>
       </div>
       <ul class="offers">
         {% for o in offers %}
-        <li class="offer{% if o.applied %} applied{% endif %}{% if o.read %} read{% endif %}" data-offer-id="{{ o.id }}" data-work-modes="{{ o.work_modes | join(' ') }}" data-applied="{{ 'yes' if o.applied else 'no' }}" data-read="{{ 'yes' if o.read else 'no' }}">
-          <div class="offer-head">
-            <div>
-              <h3>{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener" data-offer-link data-offer-id="{{ o.id }}">{{ o.title }}</a>{% else %}{{ o.title }}{% endif %}</h3>
-              <p class="meta">
-                {{ o.company or "firma nieznana" }}
-                {% if o.locations %} · {{ o.locations | join(", ") }}{% endif %}
-                {% if o.salary %} · {{ o.salary }}{% endif %}
-              </p>
-            </div>
-            <div class="offer-actions">
-              {% if o.cv_key and o.cv_found %}<a class="btn" href="/offers/{{ o.id }}/cv.pdf" target="_blank">Otwórz CV</a>{% endif %}
-              <button type="button" class="secondary" data-action="change-cv" data-offer-id="{{ o.id }}"
-                      title="Wybierz inne CV z biblioteki">Zmień CV</button>
-              <button type="button" class="{{ 'primary' if not o.applied else 'secondary' }}" data-action="applied"
-                      data-offer-id="{{ o.id }}" data-applied="{{ 'yes' if o.applied else 'no' }}"
-                      title="Zaznacza, że aplikujesz na tę ofertę">{% if o.applied %}Cofnij „aplikuję”{% else %}Aplikuję{% endif %}</button>
-              <button type="button" class="secondary" data-action="read" data-offer-id="{{ o.id }}"
-                      data-read="{{ 'yes' if o.read else 'no' }}"
-                      title="{{ 'Oferta wróci do nieprzeczytanych' if o.read else 'Oznacza ofertę jako przeczytaną' }}">{% if o.read %}Oznacz jako nieprzeczytaną{% else %}Oznacz jako przeczytaną{% endif %}</button>
-              <button type="button" class="secondary danger" data-action="delete" data-offer-id="{{ o.id }}"
-                      data-title="{{ o.title }}" title="Usuwa ofertę z listy (nie wróci przy kolejnym pobraniu)">Usuń</button>
-            </div>
-          </div>
-          <p class="tags">
-            <span class="tag">#{{ o.id }}</span>
-            <span class="tag source-tag" title="Portal, z którego przyszła oferta">{{ o.source_label }}</span>
-            {% if o.category %}<span class="tag">{{ o.category }}</span>{% endif %}
-            {% for label in o.work_mode_labels %}<span class="tag mode-tag" title="Tryb pracy">{{ label }}</span>{% endfor %}
-            {% if o.language %}<span class="tag">{{ o.language | upper }}</span>{% endif %}
-            {% if o.incomplete %}<span class="tag warn-tag" title="Skrypt nie znalazł wymagań ani obowiązków; najważniejsze informacje do skopiowania są w szczegółach oferty">niepełna</span>{% endif %}
-            {% if o.mail_date %}<span class="tag">mail {{ o.mail_date[:10] }}</span>{% endif %}
-            {% if o.applied %}<span class="tag ok-tag">aplikuję</span>{% endif %}
-            {% if o.read %}<span class="tag read-tag">przeczytana</span>{% else %}<span class="tag new-tag">nowa</span>{% endif %}
-          </p>
-          <div class="cv-match">
-            {% if o.cv_key %}
-            <strong>CV:</strong> {{ o.cv_key }}{% if o.cv_score is not none %} ({{ o.cv_score }}%){% endif %}
-            <span class="muted">· {{ "wybrane ręcznie" if o.cv_manual else "dobrane przez skrypt" }}</span>
-            {% if not o.cv_found %}<span class="warn">plik zniknął z biblioteki</span>{% endif %}
-            {% elif o.cv_manual %}
-            <strong>CV:</strong> <span class="muted">bez CV (wybrane ręcznie)</span>
-            {% else %}
-            <strong>CV:</strong> <span class="muted">jeszcze nie dobrane (kliknij „Dobierz CV”)</span>
-            {% endif %}
-            <div class="cv-picker" hidden></div>
-          </div>
-          <details class="offer-details"{% if o.incomplete %} data-incomplete="yes"{% endif %}>
-            <summary>{% if o.incomplete %}Najważniejsze informacje (oferta niepełna){% else %}Szczegóły oferty{% endif %}</summary>
-            {% if o.technologies %}<p><strong>Technologie:</strong> {{ o.technologies | join(", ") }}</p>{% endif %}
-            {% if o.requirements %}<p><strong>Wymagania</strong></p>
-            <ul>{% for r in o.requirements %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
-            {% if o.responsibilities %}<p><strong>Obowiązki</strong></p>
-            <ul>{% for r in o.responsibilities %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
-            {% if o.incomplete %}<p class="muted">Skrypt nie znalazł wymagań ani obowiązków.{% if o.description %} Poniżej treść strony oferty: skopiuj ją do narzędzia, w którym robisz CV.{% else %} Strona się nie pobrała, są tylko dane z maila.{% endif %}</p>{% endif %}
-            <div class="brief">
-              <div class="brief-head">
-                <strong>Do skopiowania</strong>
-                <button type="button" class="secondary small" data-copy-brief>Kopiuj</button>
-                <span class="muted copy-status" aria-live="polite"></span>
-              </div>
-              <textarea readonly rows="{{ 14 if o.incomplete else 8 }}" aria-label="Najważniejsze informacje o ofercie">{{ o.brief }}</textarea>
-            </div>
-          </details>
-        </li>
+{{ offer_item(o) }}
         {% endfor %}
       </ul>
       <p id="work-mode-empty" class="empty" hidden>Żadna oferta nie pasuje do filtra.</p>
@@ -144,6 +144,18 @@
           {% endfor %}
         </ul>
       </details>
+      {% endif %}
+    </section>
+
+    <section id="tab-applied" class="panel" role="tabpanel" hidden>
+      {% if applied %}
+      <ul class="offers applied-offers">
+        {% for o in applied %}
+{{ offer_item(o) }}
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty">Nie aplikujesz jeszcze na żadną ofertę. Kliknij „Aplikuję” przy ofercie, a trafi tutaj.</p>
       {% endif %}
     </section>
 
@@ -192,15 +204,20 @@
   </main>
 
   <script>
-    document.querySelectorAll(".tabs button").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tabs button").forEach((b) =>
-          b.setAttribute("aria-selected", String(b === btn)));
-        document.querySelectorAll(".panel").forEach((p) => {
-          p.hidden = p.id !== "tab-" + btn.dataset.tab;
-        });
+    // Zakładki; wybrana zostaje po przeładowaniu (np. po „Aplikuję”).
+    function showTab(btn) {
+      document.querySelectorAll(".tabs button").forEach((b) =>
+        b.setAttribute("aria-selected", String(b === btn)));
+      document.querySelectorAll(".panel").forEach((p) => {
+        p.hidden = p.id !== "tab-" + btn.dataset.tab;
       });
+      sessionStorage.setItem("tab", btn.dataset.tab);
+    }
+    document.querySelectorAll(".tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => showTab(btn));
     });
+    const savedTab = document.querySelector(`.tabs button[data-tab="${sessionStorage.getItem("tab")}"]`);
+    if (savedTab) showTab(savedTab);
 
     const jobBox = document.getElementById("job");
     const jobLabel = document.getElementById("job-label");
@@ -346,69 +363,6 @@
       });
     });
 
-    // „Zmień CV”: lista CV z biblioteki od najlepiej pasującego do oferty.
-    async function changeCv(btn) {
-      const picker = btn.closest(".offer").querySelector(".cv-picker");
-      if (!picker.hidden) { picker.hidden = true; return; }
-      btn.disabled = true;
-      let data;
-      try {
-        const r = await fetch(`/api/offers/${btn.dataset.offerId}/cv-options`);
-        data = await r.json();
-        if (!r.ok) throw new Error(data.detail || "błąd");
-      } catch (e) {
-        btn.disabled = false;
-        showError(e.message);
-        return;
-      }
-      btn.disabled = false;
-      const select = document.createElement("select");
-      for (const c of data.options) {
-        const opt = document.createElement("option");
-        opt.value = c.key;
-        opt.textContent = `${c.score}%  ${c.key}  (${c.language.toUpperCase()}; ${c.files.join(", ")})`;
-        opt.selected = c.key === data.current;
-        select.append(opt);
-      }
-      const none = document.createElement("option");
-      none.value = "";
-      none.textContent = "bez CV";
-      none.selected = !data.current;
-      select.append(none);
-      const save = document.createElement("button");
-      save.type = "button";
-      save.className = "primary small";
-      save.textContent = "Zapisz";
-      save.addEventListener("click", async () => {
-        save.disabled = true;
-        try {
-          await postJson(`/api/offers/${btn.dataset.offerId}/cv`, { key: select.value || null });
-          location.reload();
-        } catch (e) {
-          save.disabled = false;
-          showError(e.message);
-        }
-      });
-      const preview = document.createElement("a");
-      preview.className = "btn small";
-      preview.target = "_blank";
-      preview.textContent = "Podgląd";
-      const updatePreview = () => {
-        preview.hidden = !select.value;
-        preview.href = `/library/${select.value}.pdf`;
-      };
-      select.addEventListener("change", updatePreview);
-      updatePreview();
-      picker.replaceChildren(select, save, preview);
-      if (!data.options.length) {
-        const note = document.createElement("span");
-        note.className = "muted";
-        note.textContent = "Biblioteka CV jest pusta.";
-        picker.append(note);
-      }
-      picker.hidden = false;
-    }
-
     // „Kopiuj”: najważniejsze informacje o ofercie do schowka (do narzędzia do CV).
     document.querySelectorAll("[data-copy-brief]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -433,7 +387,6 @@
     document.querySelectorAll("[data-action]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.dataset.offerId;
-        if (btn.dataset.action === "change-cv") changeCv(btn);
         if (btn.dataset.action === "applied") toggleApplied(btn);
         if (btn.dataset.action === "read") toggleRead(btn);
         if (btn.dataset.action === "restore") startJob(`/api/offers/${id}/restore`);
@@ -444,39 +397,31 @@
     // Filtr trybu pracy: pokazuje oferty z którymkolwiek z zaznaczonych trybów
     // (oferta może mieć kilka). Nic nie zaznaczone = wszystkie oferty.
     const modeBoxes = document.querySelectorAll('input[name="work-mode"]');
-    const appliedOnly = document.getElementById("applied-only");
     const unreadOnly = document.getElementById("unread-only");
     function applyWorkModeFilter() {
       const wanted = [...modeBoxes].filter((b) => b.checked).map((b) => b.value);
-      const onlyApplied = appliedOnly && appliedOnly.checked;
       const onlyUnread = unreadOnly && unreadOnly.checked;
-      const items = document.querySelectorAll(".offers > .offer");
+      const items = document.querySelectorAll("#tab-offers .offers > .offer");
       let shown = 0;
       items.forEach((li) => {
         const modes = (li.dataset.workModes || "").split(" ").filter(Boolean);
         const visible = (!wanted.length || wanted.some((m) => modes.includes(m)))
-          && (!onlyApplied || li.dataset.applied === "yes")
           && (!onlyUnread || li.dataset.read !== "yes");
         li.hidden = !visible;
         if (visible) shown += 1;
       });
       const count = document.getElementById("work-mode-count");
-      const filtered = wanted.length || onlyApplied || onlyUnread;
+      const filtered = wanted.length || onlyUnread;
       count.hidden = !filtered;
       count.textContent = `pokazane: ${shown} z ${items.length}`;
       document.getElementById("work-mode-empty").hidden = !filtered || shown > 0;
       localStorage.setItem("workModeFilter", JSON.stringify(wanted));
-      localStorage.setItem("appliedOnly", onlyApplied ? "1" : "");
       localStorage.setItem("unreadOnly", onlyUnread ? "1" : "");
     }
     try {
       const saved = JSON.parse(localStorage.getItem("workModeFilter") || "[]");
       modeBoxes.forEach((b) => { b.checked = saved.includes(b.value); });
     } catch (e) { /* zły zapis filtra: zostaje bez filtra */ }
-    if (appliedOnly) {
-      appliedOnly.checked = localStorage.getItem("appliedOnly") === "1";
-      appliedOnly.addEventListener("change", applyWorkModeFilter);
-    }
     if (unreadOnly) {
       unreadOnly.checked = localStorage.getItem("unreadOnly") === "1";
       unreadOnly.addEventListener("change", applyWorkModeFilter);

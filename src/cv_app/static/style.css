@@ -7,6 +7,8 @@
   --accent: #2f6fde;
   --ok: #1f8a4c;
   --warn: #b25e09;
+  --strong: #000000;
+  --strong-border: #6b6b73;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -19,6 +21,8 @@
     --accent: #6b9cff;
     --ok: #4cc283;
     --warn: #f0a24b;
+    --strong: #ffffff;
+    --strong-border: #9a9aa5;
   }
 }
 * { box-sizing: border-box; }
@@ -129,12 +133,28 @@ button.secondary.danger { color: var(--warn); border-color: var(--warn); }
 .cv-picker select { font: inherit; font-size: .85rem; max-width: 100%; padding: .2rem .3rem; }
 a.btn.small, button.primary.small { padding: .2rem .6rem; font-size: .85rem; }
 a.btn[hidden] { display: none; }
-.offer.applied { border-color: var(--ok); }
-.offer.read { opacity: .7; }
-.offer.read:hover { opacity: 1; }
-.offer:not(.read) h3 { font-weight: 700; }
-.new-tag { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+/* Nowe (nieprzeczytane) oferty: mocny kontrast, czarna ramka i pasek z lewej. */
+.offer:not(.read) {
+  border-color: var(--strong); border-left: 5px solid var(--strong);
+  background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / .12);
+}
+.offer:not(.read) h3 { font-weight: 700; color: var(--strong); }
+.offer:not(.read) .meta { color: var(--text); }
+.offer:not(.read) .tag { border-color: var(--strong-border); color: var(--text); }
+.offer:not(.read) .tag.source-tag { color: var(--accent); border-color: var(--accent); }
+.offer:not(.read) .tag.warn-tag { color: var(--warn); border-color: var(--warn); }
+.offer:not(.read) .tag.ok-tag { color: var(--ok); border-color: var(--ok); }
+.new-tag, .offer:not(.read) .tag.new-tag {
+  background: var(--strong); color: var(--surface); border-color: var(--strong); font-weight: 600;
+}
+/* Przeczytane: szare, przygaszone. */
+.offer.read { background: var(--bg); color: var(--muted); }
+.offer.read h3 { font-weight: 500; color: var(--muted); }
+.offer.read:hover { color: var(--text); }
+.offer.read:hover h3 { color: var(--text); }
 .read-tag { color: var(--muted); }
+.offer.applied, .offer.applied:not(.read) { border-color: var(--ok); }
+.tab-count { color: var(--muted); font-size: .85rem; }
 .library { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .4rem; }
 .library li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
 .offer-details[data-incomplete] summary { color: var(--warn); }

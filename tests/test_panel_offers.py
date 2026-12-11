@@ -57,7 +57,8 @@ def test_fetch_offers_job_lists_offers(panel):
     html = panel.get("/").text
     for offer in data["offers"]:
         assert offer["title"] in html
-    assert "Zmień CV" in html and "Aplikuję" in html
+    assert "Aplikuję" in html
+    assert "Zmień CV" not in html  # przycisk usunięty
     assert "gotowe" in html  # ostatnie zadanie widać po odświeżeniu
 
     again = panel.post("/api/offers/fetch").json()
@@ -192,6 +193,30 @@ def test_read_does_not_change_applied(panel):
     panel.post(f"/api/offers/{offer_id}/read", json={"read": False})
     offer = panel.get("/api/offers").json()["offers"][0]
     assert offer["applied"] and offer["status"] == "applied"
+
+
+def _section(html: str, tab: str) -> str:
+    return html.split(f'id="tab-{tab}"')[1].split("</section>")[0]
+
+
+def test_applied_offer_moves_to_applied_tab(panel):
+    offer_id = _add_offer(panel, url="https://www.pracuj.pl/praca/x,oferta,9")
+    html = panel.get("/").text
+    assert 'data-tab="applied"' in html and "Zaaplikowane" in html
+    assert f'data-offer-id="{offer_id}"' in _section(html, "offers")
+    assert f'data-offer-id="{offer_id}"' not in _section(html, "applied")
+
+    panel.post(f"/api/offers/{offer_id}/applied", json={"applied": True})
+    html = panel.get("/").text
+    assert f'data-offer-id="{offer_id}"' not in _section(html, "offers")
+    applied = _section(html, "applied")
+    assert f'data-offer-id="{offer_id}"' in applied and "Cofnij „aplikuję”" in applied
+    assert "tylko aplikuję" not in html
+
+    panel.post(f"/api/offers/{offer_id}/applied", json={"applied": False})
+    html = panel.get("/").text
+    assert f'data-offer-id="{offer_id}"' in _section(html, "offers")
+    assert f'data-offer-id="{offer_id}"' not in _section(html, "applied")
 
 
 def test_deleted_offer_does_not_come_back_on_fetch(panel):
