@@ -186,11 +186,14 @@ def create_app(
     def index(request: Request, session: Annotated[Session, Depends(get_session)]) -> HTMLResponse:
         current: Job | None = jobs.current
         groups = list_offers(session)
+        # „Aplikuję” przenosi ofertę z zakładki Oferty do zakładki Zaaplikowane.
+        active = [o for o in groups["offers"] if not o["applied"]]
+        applied = [o for o in groups["offers"] if o["applied"]]
         work_modes = [
             {
                 "code": mode.value,
                 "label": label,
-                "count": sum(mode.value in o["work_modes"] for o in groups["offers"]),
+                "count": sum(mode.value in o["work_modes"] for o in active),
             }
             for mode, label in WORK_MODE_LABELS.items()
         ]
@@ -203,9 +206,10 @@ def create_app(
                 "job": current.view() if current else None,
                 "work_modes": work_modes,
                 "library": library_view(session),
-                "applied_count": sum(bool(o["applied"]) for o in groups["offers"]),
-                "unread_count": sum(not o["read"] for o in groups["offers"]),
-                **groups,
+                "unread_count": sum(not o["read"] for o in active),
+                "offers": active,
+                "applied": applied,
+                "rejected": groups["rejected"],
             },
         )
 
